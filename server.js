@@ -215,6 +215,7 @@ async function initDB() {
     -- Supervisor layer: notes live in their own column so an agent saving their own journal can never overwrite
     -- them; supervisor-created tasks are flagged and remember who made them.
     ALTER TABLE projects  ADD COLUMN IF NOT EXISTS supervisor_notes TEXT DEFAULT '[]';
+    ALTER TABLE projects  ADD COLUMN IF NOT EXISTS critical_dates TEXT DEFAULT '[]';
     -- "Unseen" flag: set when a supervisor assigns a project or leaves a note/task on it; cleared when its owner opens it.
     ALTER TABLE projects  ADD COLUMN IF NOT EXISTS sup_flag_at   TIMESTAMP;
     ALTER TABLE projects  ADD COLUMN IF NOT EXISTS sup_flag_text TEXT;
@@ -910,6 +911,66 @@ app.patch("/api/projects/:id/status", requireAuth, projectAccess("write"), async
   const { status } = req.body;
   await pool.query("UPDATE projects SET status=$1 WHERE id=$2", [status||"", req.params.id]);
   res.json({ ok: true });
+});
+
+// ── Critical dates (escrow) ───────────────────────────────────────
+// Each entry: {id,label,kind:"fixed"|"event"|"calc",date,base,offset,unit,detached,done,note,source}.
+// The client works out calculated dates; the server only checks the list is well formed and has no loops.
+function validDay(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + "T00:00:00Z");
+  return !isNaN(d) && d.toISOString().slice(0, 10) === s;
+}
+function cleanCriticalDates(raw) {
+  if (!Array.isArray(raw) || raw.length > 80) return null;
+  const out = [], ids = new Set();
+  for (const e of raw) {
+    if (!e || typeof e !== "object") return null;
+    const id = String(e.id || "");
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || ids.has(id)) return null;
+    ids.add(id);
+    const label = String(e.label || "").trim();
+    if (!label || label.length > 120) return null;
+    const kind = e.kind;
+    if (!["fixed", "event", "calc"].includes(kind)) return null;
+    const date = e.date ? String(e.date) : "";
+    if (date && !validDay(date)) return null;
+    const item = { id, label, kind, date, base: "", offset: 0, unit: "calendar", detached: !!e.detached, done: !!e.done,
+      note: String(e.note || "").slice(0, 500), source: String(e.source || "").slice(0, 300) };
+    if (kind === "calc") {
+      item.base = String(e.base || "");
+      const off = Number(e.offset);
+      if (!Number.isInteger(off) || Math.abs(off) > 3650) return null;
+      item.offset = off;
+      if (!["calendar", "business"].includes(e.unit)) return null;
+      item.unit = e.unit;
+      if (item.detached && !date) return null;      // a pinned date needs a date
+    }
+    out.push(item);
+  }
+  const byId = new Map(out.map(x => [x.id, x]));
+  for (const x of out) {
+    if (x.kind !== "calc") continue;
+    if (!byId.has(x.base) || x.base === x.id) return null;
+  }
+  for (const x of out) {                              // loop check: follow the chain of base dates
+    let cur = x, hops = 0;
+    while (cur && cur.kind === "calc" && !cur.detached) {
+      cur = byId.get(cur.base);
+      if (cur === x || ++hops > out.length) return null;
+    }
+  }
+  return JSON.stringify(out);
+}
+app.put("/api/projects/:id/critical-dates", requireAuth, projectAccess("read"), async (req, res) => {
+  if (!(canWriteProject(req.user, req.project) || req.user.role === "supervisor"))
+    return res.status(403).json({ error: "You don't have permission to change this project" });
+  const json = cleanCriticalDates(req.body.dates);
+  if (json === null) return res.status(400).json({ error: "Invalid critical dates" });
+  try {
+    await pool.query("UPDATE projects SET critical_dates=$1 WHERE id=$2", [json, req.params.id]);
+    res.json({ ok: true, critical_dates: json });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
 });
 
 // Mark a project as viewed — resets its "idle" clock for the staleness glow.
