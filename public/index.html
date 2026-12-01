@@ -1020,7 +1020,8 @@ const REVIEW_WRITES_OK = [
   /^\/api\/projects\/[A-Za-z0-9_-]+\/admin-tasks$/,
   /^\/api\/admin-tasks\/[A-Za-z0-9_-]+$/,
   /^\/api\/me\/theme$/,
-  /^\/api\/projects\/[A-Za-z0-9_-]+\/critical-dates$/
+  /^\/api\/projects\/[A-Za-z0-9_-]+\/critical-dates$/,
+  /^\/api\/projects\/[A-Za-z0-9_-]+\/extract-dates$/
 ];
 
 async function apiFetch(path, method="GET", body){
@@ -3390,8 +3391,66 @@ async function crApply(mutate){
   const list = JSON.parse(JSON.stringify(critList(p)));
   const next = mutate(list, resolveCritical(list));
   if(!next) return;
-  if(await crPersist(p, next)){ crEditing = null; renderCriticalPanel(p); try{ renderWeekCritical(); }catch(e){} }
-  else renderCriticalPanel(p);
+  if(await crPersist(p, next)){ crEditing = null; renderCriticalPanel(p); try{ renderWeekCritical(); }catch(e){} return true; }
+  renderCriticalPanel(p); return false;
+}
+
+// ── Read a PSA: upload, review what was found, then add it ─────
+let crReview = null, crReading = false;
+async function crReadPsa(input){
+  const p = currentProject(), file = input.files && input.files[0]; input.value = "";
+  if(!p || !file) return;
+  if(file.size > 15*1024*1024){ toast("That file is over 15 MB","#c0392b"); return; }
+  crReading = true; crReview = null; renderCriticalPanel(p);
+  try{
+    const fd = new FormData(); fd.append("file", file);
+    const res = await fetch(API+"/api/projects/"+p.id+"/extract-dates", { method:"POST", headers:{Authorization:"Bearer "+getToken()}, body:fd });
+    let j = {}; try{ j = await res.json(); }catch(e){}
+    if(!res.ok || !j.ok){ toast("⚠ "+(j.error||"Could not read that file"),"#c0392b"); }
+    else if(!j.dates.length){ toast("No dates were found in that file","#b26a00"); }
+    else { crReview = { items:j.dates, summary:j.summary||"", fileName:j.fileName||file.name, picked:new Set(j.dates.map(d=>d.id)) }; crCollapsed = false; }
+  }catch(e){ toast("⚠ "+(e.message||"Could not read that file"),"#c0392b"); }
+  crReading = false;
+  if(currentProject() && currentProject().id===p.id) renderCriticalPanel(p);
+}
+function crReviewToggle(id){ if(!crReview) return; crReview.picked.has(id) ? crReview.picked.delete(id) : crReview.picked.add(id); const p=currentProject(); if(p) renderCriticalPanel(p); }
+function crReviewDiscard(){ crReview = null; const p=currentProject(); if(p) renderCriticalPanel(p); }
+async function crReviewAccept(replace){
+  if(!crReview) return;
+  const items = crReview.items, eff = resolveCritical(items), picked = items.filter(x=>crReview.picked.has(x.id));
+  if(!picked.length){ toast("Tick at least one date","#c0392b"); return; }
+  const idMap = {}; picked.forEach(x=>idMap[x.id]=uid());
+  const added = picked.map(x=>{
+    const e = { ...x, id:idMap[x.id] };
+    if(x.kind==="calc"){
+      if(idMap[x.base]) e.base = idMap[x.base];
+      else { e.date = eff[x.id]||""; e.kind = e.date ? "fixed" : "event"; e.base=""; e.offset=0; }   // its starting date wasn't added
+    }
+    return e;
+  });
+  const ok = await crApply(list=>replace ? added : list.concat(added));
+  if(ok){ crReview = null; const p=currentProject(); if(p) renderCriticalPanel(p); toast("✓ "+added.length+" critical dates added","#2e7d32"); }
+}
+function crReviewHtml(by){
+  const r = crReview, eff = resolveCritical(r.items), p = currentProject();
+  const has = critList(p).length>0, n = r.picked.size;
+  const rows = r.items.map(x=>`<div class="crRevRow" style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);align-items:flex-start;">
+      <input type="checkbox" ${r.picked.has(x.id)?"checked":""} onchange="crReviewToggle('${x.id}')" style="margin-top:3px;">
+      <div style="flex:1;min-width:0;"><div style="font-size:12px;font-weight:600;color:var(--text);">${escapeHtml(x.label)}</div>
+        <div style="font-size:10px;color:var(--muted);font-weight:600;margin-top:2px;">${critRule(x,Object.fromEntries(r.items.map(i=>[i.id,i])))}</div>
+        ${x.source?`<div style="font-size:11px;color:var(--text2);margin-top:3px;font-style:italic;">${escapeHtml(x.source)}</div>`:""}
+        ${x.note?`<div style="font-size:11px;color:#b26a00;margin-top:2px;">${escapeHtml(x.note)}</div>`:""}</div>
+      <div style="font-size:12px;font-weight:700;color:var(--ink);white-space:nowrap;">${eff[x.id]?critNiceDate(eff[x.id]):"—"}</div></div>`).join("");
+  return `<div id="crReview" style="border:1px solid #ef6c00;border-radius:8px;padding:12px 14px;margin:0 0 12px;background:var(--card);">
+    <div style="font-size:12px;font-weight:700;color:var(--ink);"><i class="ti ti-file-search"></i> ${r.items.length} dates found in ${escapeHtml(r.fileName)}</div>
+    ${r.summary?`<div style="font-size:11px;color:var(--text2);margin:4px 0;">${escapeHtml(r.summary)}</div>`:""}
+    <div style="font-size:11px;color:#b26a00;margin:4px 0 6px;font-weight:600;">Read before adding: check each date against the contract. Dates shown as — need a date once the milestone happens.</div>
+    ${rows}
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+      <button type="button" id="crRevAdd" class="btn-gold" style="padding:4px 14px;font-size:10px;" onclick="crReviewAccept(false)">${has?"Add":"Use"} ${n} selected</button>
+      ${has?`<button type="button" id="crRevReplace" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crReviewAccept(true)">Replace existing with selected</button>`:""}
+      <button type="button" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crReviewDiscard()">Discard</button>
+    </div></div>`;
 }
 function crEdit(id){ crEditing = id; crCollapsed = false; const p=currentProject(); if(p) renderCriticalPanel(p); }
 function crCancel(){ crEditing = null; const p=currentProject(); if(p) renderCriticalPanel(p); }
@@ -3475,7 +3534,7 @@ function crEditorHtml(list, existing){
 }
 function renderCriticalPanel(p){
   const el = crEl();
-  if(crProjId !== p.id){ crProjId = p.id; crEditing = null; }
+  if(crProjId !== p.id){ crProjId = p.id; crEditing = null; crReview = null; crReading = false; }
   if(!critVisible(p)){ el.style.display="none"; el.innerHTML=""; return; }
   el.style.display = "block";
   const list = critList(p), eff = resolveCritical(list), by = {}; list.forEach(x=>by[x.id]=x);
@@ -3511,13 +3570,15 @@ function renderCriticalPanel(p){
       ${can?`<div style="display:flex;gap:8px;padding-top:2px;">${iconBtn("pencil","Edit",`crEdit('${x.id}')`)}${iconBtn("trash","Delete",`crDelete('${x.id}')`)}</div>`:""}
     </div>`;
   }).join("");
-  const adder = can ? (crEditing==="new" ? crEditorHtml(list, null) : `<div style="padding-top:10px;"><button type="button" id="crAdd" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crEdit('new')"><i class="ti ti-plus"></i> Add date</button></div>`) : "";
+  const adder = can ? (crEditing==="new" ? crEditorHtml(list, null) : `<div style="padding-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;"><button type="button" id="crAdd" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crEdit('new')"><i class="ti ti-plus"></i> Add date</button>
+    <button type="button" id="crPsaBtn" class="btn-ghost" ${crReading?"disabled":""} style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="document.getElementById('crPsaFile').click()"><i class="ti ti-file-upload"></i> ${crReading?"Reading PSA… (about a minute)":"Read PSA"}</button>
+    <input type="file" id="crPsaFile" accept=".pdf,.docx,application/pdf" style="display:none;" onchange="crReadPsa(this)"></div>`) : "";
   el.innerHTML = `<div id="crBox" style="background:var(--card2);border:1px solid var(--border);border-left:4px solid ${accent};border-radius:8px;padding:14px 16px;margin:0 0 14px;">
     <div id="crHeader" role="button" tabindex="0" aria-expanded="${!collapsed}" onclick="crToggleCollapse()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();crToggleCollapse();}" style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;margin-bottom:${collapsed?0:6}px;">
       <div style="font-size:11px;font-weight:700;color:${accent};letter-spacing:.08em;text-transform:uppercase;flex:1;"><i class="ti ti-calendar-event"></i> Critical dates${collapsed?` <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:6px;">${summary}</span>`:""}</div>
       <span style="font-size:11px;color:${accent};font-weight:600;white-space:nowrap;">${collapsed?"&#9660; Expand":"&#9650; Collapse"}</span>
     </div>
-    ${collapsed?"":`<div id="crBody">${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?" Add the first one below.":""}</div>`}${adder}</div>`}
+    ${collapsed?"":`<div id="crBody">${crReview&&can?crReviewHtml():""}${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?" Add one below, or use Read PSA to pull them from the contract.":""}</div>`}${adder}</div>`}
   </div>`;
 }
 
