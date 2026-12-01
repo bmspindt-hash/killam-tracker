@@ -252,6 +252,7 @@ body.role-admin #detailNotesScroll i.ti-paperclip, body.role-admin #detailNotesS
 body.reviewing #detailNotesScroll i.ti-paperclip, body.reviewing #detailNotesScroll i.ti-pencil, body.reviewing #detailNotesScroll i.ti-trash { display:none; }
 body.reviewing #detailTaskBody input, body.reviewing #detailTaskBody textarea, body.reviewing #detailTaskBody select, body.reviewing #detailTaskBody button { pointer-events:none; }
 body.reviewing #detailTaskBody button { visibility:hidden; }
+.crChip{font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;display:inline-block;}
 </style>
 </head>
 <body>
@@ -611,6 +612,7 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
     </div>
 
   <div id="activeView" class="view" style="display:none;">
+    <div id="weekCritical" style="display:none;"></div>
     <div style="overflow-x:auto;">
       <table>
         <thead><tr>
@@ -765,6 +767,8 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
       <div style="position:relative;height:200px;"><canvas id="chartClosed"></canvas></div>
     </div>
   </div>
+
+  <div id="dashCritical" style="display:none;background:var(--card);border-radius:8px;padding:20px;margin-bottom:24px;"></div>
 
   <!-- Due this week & overdue -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px;">
@@ -1015,7 +1019,8 @@ const REVIEW_WRITES_OK = [
   /^\/api\/projects\/reassign$/,
   /^\/api\/projects\/[A-Za-z0-9_-]+\/admin-tasks$/,
   /^\/api\/admin-tasks\/[A-Za-z0-9_-]+$/,
-  /^\/api\/me\/theme$/
+  /^\/api\/me\/theme$/,
+  /^\/api\/projects\/[A-Za-z0-9_-]+\/critical-dates$/
 ];
 
 async function apiFetch(path, method="GET", body){
@@ -1096,6 +1101,7 @@ function mkTa(val, onInput, placeholder){
 
 function render(){
   document.getElementById("weekLabel").textContent = weekLabel(state.weekId);
+  try{ renderWeekCritical(); }catch(e){ console.error(e); }
   const tbody = document.getElementById("taskBody");
   tbody.innerHTML = "";
   const today = todayStr();
@@ -1393,7 +1399,7 @@ function renderProjectBoard(){
 
   const typeColor  = t=>t==="Lease"?"#1565c0":t==="Purchase"?"#2e7d32":t==="Sale"?"#b8924f":t==="Renewal"?"#00838f":t==="Construction"?"#6d4c41":"#888";
   const statusBadge= s=>{
-    const colors = {"Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#2e7d32","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
+    const colors = {"Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#2e7d32","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
     const c = colors[s]||"#888";
     return s?`<span style="font-size:10px;font-weight:700;color:${c};background:${c}18;padding:3px 10px;border-radius:999px;">${s}</span>`:"";
   };
@@ -1634,6 +1640,7 @@ function openProjectDetail(projectId){
   renderDetailTasks(p);
   renderDetailArchive(p);
   document.getElementById("btnDetailReassign").style.display = canSupervise() ? "" : "none";
+  renderCriticalPanel(p);
   renderSupervisorPanel(p);
   renderLeaseAdminPanel(p);
 }
@@ -2572,7 +2579,7 @@ function showProjectForm(project){
   document.getElementById("pfAddress").value = project?.address      || "";
   document.getElementById("pfProspect").value= project?.prospect     || "";
   document.getElementById("pfType").value    = project?.type         || "";
-  document.getElementById("pfStatus").value   = project?.status       || "";
+  fillStatusOptions(project?.type||"", project?.status||"");
   document.getElementById("pfPriority").value = project?.priority     || "";
   document.getElementById("pfSf").value      = project?.sf           || "";
   document.getElementById("pfPriceSf").value = project?.price_per_sf || "";
@@ -2624,6 +2631,7 @@ async function deleteProject(id){
 }
 
 document.getElementById("btnAddProject").onclick = () => showProjectForm(null);
+document.getElementById("pfType").addEventListener("change", ()=>{ const sel=document.getElementById("pfStatus"); fillStatusOptions(document.getElementById("pfType").value, sel.value); });
 document.getElementById("pfCancel").onclick = () => {
   pendingLeadId = null;
   discardFormUploads();     // throw away any files uploaded in this session but never saved
@@ -3270,6 +3278,297 @@ async function laDelete(id){
 // add boxes, and only an item's author (or the Owner) gets edit/delete. The server enforces all of this.
 let supEditing = null;   // {kind:"note"|"task", id}
 
+// ── Sales statuses ─────────────────────────────────────────────
+// Sales and purchases move through their own steps; every other deal keeps the general list.
+const SALE_STATUSES  = ["Inquiry","LOI","RFP","PSA","Escrow","Closed","Dead"];
+const OTHER_STATUSES = ["Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other","Land Prep","Ground Up Build","Interior Finishout","Delivered"];
+function statusListFor(type){ return ["Sale","Purchase"].includes(type) ? SALE_STATUSES : OTHER_STATUSES; }
+function fillStatusOptions(type, current){
+  const sel = document.getElementById("pfStatus");
+  const list = statusListFor(type).slice();
+  if(current && !list.includes(current)) list.push(current);   // an older status stays selectable until it is changed
+  sel.innerHTML = '<option value="">— Select status —</option>' + list.map(s=>`<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+  sel.value = current || "";
+}
+
+// ── Critical dates (escrow) ────────────────────────────────────
+// Dates are stored as rules; the date shown is worked out each time, so moving one date moves everything tied to it.
+function dParse(s){ const a=s.split("-").map(Number); return new Date(Date.UTC(a[0],a[1]-1,a[2])); }
+function dFmt(d){ return d.toISOString().slice(0,10); }
+function dAdd(s,n){ const d=dParse(s); d.setUTCDate(d.getUTCDate()+n); return dFmt(d); }
+function dDiff(a,b){ return Math.round((dParse(a)-dParse(b))/86400000); }
+const _holCache = {};
+function holidaysOf(y){
+  if(_holCache[y]) return _holCache[y];
+  const set = new Set();
+  const obs  = (m,d)=>{ const dt=new Date(Date.UTC(y,m,d)); const w=dt.getUTCDay(); if(w===6) dt.setUTCDate(d-1); else if(w===0) dt.setUTCDate(d+1); set.add(dFmt(dt)); };
+  const nth  = (m,wd,n)=>dFmt(new Date(Date.UTC(y,m,1+((wd-new Date(Date.UTC(y,m,1)).getUTCDay()+7)%7)+7*(n-1))));
+  const last = (m,wd)=>{ const l=new Date(Date.UTC(y,m+1,0)); return dFmt(new Date(Date.UTC(y,m,l.getUTCDate()-((l.getUTCDay()-wd+7)%7)))); };
+  obs(0,1); set.add(nth(0,1,3)); set.add(nth(1,1,3)); set.add(last(4,1)); obs(5,19); obs(6,4);
+  set.add(nth(8,1,1)); set.add(nth(9,1,2)); obs(10,11); set.add(nth(10,4,4)); obs(11,25);
+  return _holCache[y] = set;
+}
+function isBizDay(s){
+  const w = dParse(s).getUTCDay(); if(w===0||w===6) return false;
+  const y = +s.slice(0,4);
+  return !holidaysOf(y).has(s) && !holidaysOf(y+1).has(s);   // y+1: New Year's observed on the prior Dec 31
+}
+function addBiz(s,n){ const step=n<0?-1:1; let left=Math.abs(n), cur=s; while(left>0){ cur=dAdd(cur,step); if(isBizDay(cur)) left--; } return cur; }
+function applyOffset(base,n,unit){ return unit==="business" ? addBiz(base,n) : dAdd(base,n); }
+function resolveCritical(list){
+  const by = {}; list.forEach(x=>by[x.id]=x);
+  const memo = {}, busy = {};
+  const eff = id=>{
+    if(id in memo) return memo[id];
+    const x = by[id]; if(!x || busy[id]) return "";
+    busy[id] = true;
+    let v = "";
+    if(x.kind==="calc" && !x.detached){ const b=eff(x.base); v = b ? applyOffset(b,x.offset,x.unit) : ""; }
+    else v = x.date || "";
+    busy[id] = false;
+    return memo[id] = v;
+  };
+  const out = {}; list.forEach(x=>out[x.id]=eff(x.id));
+  return out;
+}
+function critList(p){ try{ const a=JSON.parse(p.critical_dates||"[]"); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function critRule(x, by){
+  if(x.kind==="event") return x.date ? "Milestone" : "Milestone — date not set yet";
+  if(x.kind==="fixed") return "Set date";
+  const b = by[x.base], bl = b ? escapeHtml(b.label) : "(removed date)";
+  const n = Math.abs(x.offset);
+  if(!n) return "Same day as "+bl;
+  return `${n} ${x.unit==="business"?"business day":"day"}${n===1?"":"s"} ${x.offset<0?"before":"after"} ${bl}`;
+}
+function critNiceDate(s){ return dParse(s).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",year:"numeric",timeZone:"UTC"}); }
+function critChip(date, done){
+  if(done) return '<span class="crChip" style="color:#2e7d32;background:#2e7d3218;">Done</span>';
+  if(!date) return '<span class="crChip" style="color:var(--muted);background:var(--card);border:1px solid var(--border);">No date yet</span>';
+  const d = dDiff(date, todayStr());
+  if(d<0)  return `<span class="crChip" style="color:#a32d2d;background:#a32d2d18;">${-d} day${d===-1?"":"s"} overdue</span>`;
+  if(d===0) return '<span class="crChip" style="color:#a32d2d;background:#a32d2d18;">Today</span>';
+  if(d<=7) return `<span class="crChip" style="color:#b26a00;background:#b26a0018;">in ${d} day${d===1?"":"s"}</span>`;
+  return `<span class="crChip" style="color:var(--text2);background:var(--card);border:1px solid var(--border);">in ${d} days</span>`;
+}
+function critDescendants(list, id){
+  const out = new Set(); let grew = true;
+  while(grew){ grew=false; list.forEach(x=>{ if(x.kind==="calc" && (x.base===id || out.has(x.base)) && !out.has(x.id)){ out.add(x.id); grew=true; } }); }
+  return out;
+}
+function canEditCrit(p){
+  if(isAdminRole() || !state.me) return false;
+  return myRole()==="owner" || myRole()==="supervisor" || p.owner_id===state.me.id;
+}
+function critVisible(p){ return ["sale","purchase"].includes(dealGroupOf(p)) && (critList(p).length>0 || p.status==="Escrow"); }
+
+let crEditing = null, crCollapsed = false, crProjId = null;
+try{ crCollapsed = localStorage.getItem("kd_crCollapsed")==="1"; }catch(e){}
+function crToggleCollapse(){
+  crCollapsed = !crCollapsed;
+  try{ localStorage.setItem("kd_crCollapsed", crCollapsed?"1":"0"); }catch(e){}
+  const p=currentProject(); if(p) renderCriticalPanel(p);
+}
+function crEl(){
+  let el = document.getElementById("detailCriticalPanel");
+  if(!el){
+    el = document.createElement("div"); el.id = "detailCriticalPanel";
+    const tableWrap = document.getElementById("detailTaskBody").closest("div[style*='overflow-x']");
+    tableWrap.parentNode.insertBefore(el, tableWrap);
+  }
+  return el;
+}
+async function crPersist(p, list){
+  try{
+    const r = await apiFetch("/api/projects/"+p.id+"/critical-dates","PUT",{dates:list});
+    if(!r || r.error || !r.ok){ toast("⚠ "+((r&&r.error)||"Save failed"),"#c0392b"); return false; }
+    p.critical_dates = r.critical_dates;
+    return true;
+  }catch(e){ toast("⚠ "+(e.message||"Save failed"),"#c0392b"); return false; }
+}
+async function crApply(mutate){
+  const p = currentProject(); if(!p) return;
+  const list = JSON.parse(JSON.stringify(critList(p)));
+  const next = mutate(list, resolveCritical(list));
+  if(!next) return;
+  if(await crPersist(p, next)){ crEditing = null; renderCriticalPanel(p); try{ renderWeekCritical(); }catch(e){} }
+  else renderCriticalPanel(p);
+}
+function crEdit(id){ crEditing = id; crCollapsed = false; const p=currentProject(); if(p) renderCriticalPanel(p); }
+function crCancel(){ crEditing = null; const p=currentProject(); if(p) renderCriticalPanel(p); }
+function crToggleDone(id){ crApply(list=>{ const x=list.find(e=>e.id===id); if(!x) return null; x.done=!x.done; return list; }); }
+function crSetDate(id, val){
+  crApply(list=>{
+    const x = list.find(e=>e.id===id); if(!x) return null;
+    if(x.kind==="calc"){
+      if(!val){ x.detached=false; x.date=""; }       // clearing a pinned date hands it back to its rule
+      else { x.detached=true; x.date=val; }
+    } else x.date = val || "";
+    return list;
+  });
+}
+function crRelink(id){ crApply(list=>{ const x=list.find(e=>e.id===id); if(!x) return null; x.detached=false; x.date=""; return list; }); }
+function crDelete(id){
+  const p = currentProject(); if(!p) return;
+  const list = critList(p), x = list.find(e=>e.id===id); if(!x) return;
+  const deps = list.filter(e=>e.kind==="calc" && e.base===id);
+  const msg = deps.length ? `Delete "${x.label}"? ${deps.length} date${deps.length===1?"":"s"} calculated from it will keep their current date as a fixed date.` : `Delete "${x.label}"?`;
+  if(!confirm(msg)) return;
+  crApply((l,eff)=>{
+    l.forEach(e=>{ if(e.kind==="calc" && e.base===id){ e.kind="fixed"; e.date=eff[e.id]||""; e.base=""; e.detached=false; e.offset=0; } });
+    return l.filter(e=>e.id!==id);
+  });
+}
+function crModeChange(){
+  const m = document.getElementById("crfMode").value;
+  document.getElementById("crfDateWrap").style.display = m==="calc" ? "none" : "flex";
+  document.getElementById("crfCalcWrap").style.display = m==="calc" ? "flex" : "none";
+}
+function crSaveEdit(){
+  const label = document.getElementById("crfLabel").value.trim();
+  if(!label){ toast("Give the date a name","#c0392b"); return; }
+  const mode = document.getElementById("crfMode").value;
+  const note = document.getElementById("crfNote").value.trim();
+  let entry;
+  if(mode==="calc"){
+    const base = document.getElementById("crfBase").value;
+    const num = parseInt(document.getElementById("crfNum").value,10);
+    if(!base){ toast("Pick the date it is counted from","#c0392b"); return; }
+    if(!Number.isInteger(num) || num<0 || num>3650){ toast("Enter a number of days (0 or more)","#c0392b"); return; }
+    const dir = document.getElementById("crfDir").value;
+    entry = { kind:"calc", base, offset: dir==="before" ? -num : num, unit:document.getElementById("crfUnit").value, detached:false, date:"" };
+  } else {
+    entry = { kind:mode, date:document.getElementById("crfDate").value||"", base:"", offset:0, unit:"calendar", detached:false };
+  }
+  crApply(list=>{
+    if(crEditing==="new") list.push({ id:uid(), done:false, source:"", ...entry, label, note });
+    else { const x=list.find(e=>e.id===crEditing); if(!x) return null; Object.assign(x, entry, { label, note }); }
+    return list;
+  });
+}
+function crEditorHtml(list, existing){
+  const inp = "width:auto;padding:6px 10px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:12px;background:var(--card);color:var(--text);";
+  const x = existing || { label:"", kind:"fixed", date:"", base:"", offset:30, unit:"calendar", note:"" };
+  const blocked = existing ? critDescendants(list, existing.id) : new Set();
+  const bases = list.filter(e=>(!existing || (e.id!==existing.id && !blocked.has(e.id))));
+  const mode = x.kind;
+  const num = Math.abs(x.offset||0), dir = (x.offset||0)<0 ? "before" : "after";
+  const opt = (v,l,sel)=>`<option value="${v}" ${sel?"selected":""}>${l}</option>`;
+  return `<div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <input id="crfLabel" value="${escapeHtml(x.label)}" placeholder="Name, e.g. Plat recorded, Outside closing date" style="${inp}flex:1;min-width:200px;">
+      <select id="crfMode" onchange="crModeChange()" style="${inp}">
+        ${opt("fixed","Set date",mode==="fixed")}${opt("event","Milestone (date comes later)",mode==="event")}${opt("calc","Calculated from another date",mode==="calc")}
+      </select>
+    </div>
+    <div id="crfDateWrap" style="display:${mode==="calc"?"none":"flex"};gap:8px;align-items:center;"><input id="crfDate" type="date" value="${escapeHtml(x.date||"")}" style="${inp}"><span style="font-size:11px;color:var(--muted);">Leave empty until the date is known.</span></div>
+    <div id="crfCalcWrap" style="display:${mode==="calc"?"flex":"none"};gap:8px;flex-wrap:wrap;align-items:center;">
+      <input id="crfNum" type="number" min="0" max="3650" value="${num}" style="${inp}width:70px;">
+      <select id="crfUnit" style="${inp}">${opt("calendar","calendar days",x.unit!=="business")}${opt("business","business days",x.unit==="business")}</select>
+      <select id="crfDir" style="${inp}">${opt("after","after",dir==="after")}${opt("before","before",dir==="before")}</select>
+      <select id="crfBase" style="${inp}"><option value="">— pick a date —</option>${bases.map(b=>opt(escapeHtml(b.id),escapeHtml(b.label),b.id===x.base)).join("")}</select>
+    </div>
+    <input id="crfNote" value="${escapeHtml(x.note||"")}" placeholder="Note (optional)" style="${inp}">
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn-gold" style="padding:4px 14px;font-size:10px;" onclick="crSaveEdit()">Save</button>
+      <button type="button" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crCancel()">Cancel</button>
+    </div></div>`;
+}
+function renderCriticalPanel(p){
+  const el = crEl();
+  if(crProjId !== p.id){ crProjId = p.id; crEditing = null; }
+  if(!critVisible(p)){ el.style.display="none"; el.innerHTML=""; return; }
+  el.style.display = "block";
+  const list = critList(p), eff = resolveCritical(list), by = {}; list.forEach(x=>by[x.id]=x);
+  const can = canEditCrit(p), accent = "#ef6c00";
+  const sorted = list.slice().sort((a,b)=>{
+    if(a.done!==b.done) return a.done?1:-1;
+    const da=eff[a.id], db=eff[b.id];
+    if(!da && !db) return 0; if(!da) return 1; if(!db) return -1;
+    return da<db?-1:da>db?1:0;
+  });
+  const open = list.filter(x=>!x.done), next = open.map(x=>({x,d:eff[x.id]})).filter(o=>o.d).sort((a,b)=>a.d<b.d?-1:1)[0];
+  const collapsed = crCollapsed && !crEditing;
+  const summary = list.length ? (next ? `Next: ${escapeHtml(next.x.label)} · ${critNiceDate(next.d)}` : `${list.length} date${list.length===1?"":"s"}`) : "none yet";
+  const iconBtn = (icon,title,js)=>`<i class="ti ti-${icon}" title="${title}" onclick="${js}" style="cursor:pointer;color:var(--muted);font-size:14px;"></i>`;
+  const rows = sorted.map(x=>{
+    if(crEditing===x.id && can) return crEditorHtml(list, x);
+    const d = eff[x.id], pinned = x.kind==="calc" && x.detached;
+    const dateCtl = can
+      ? `<input type="date" value="${escapeHtml(d||"")}" onchange="crSetDate('${x.id}',this.value)" aria-label="Date for ${escapeHtml(x.label)}" style="width:auto;padding:3px 6px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:11px;background:var(--card);color:var(--text);">`
+      : "";
+    return `<div class="crRow" data-id="${x.id}" style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);align-items:flex-start;${x.done?"opacity:.65;":""}">
+      <input type="checkbox" ${x.done?"checked":""} ${can?"":"disabled"} onchange="crToggleDone('${x.id}')" title="Mark done" style="margin-top:3px;">
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:12px;font-weight:600;color:var(--text);${x.done?"text-decoration:line-through;":""}">${escapeHtml(x.label)}</div>
+        <div style="font-size:10px;color:var(--muted);font-weight:600;margin-top:2px;">${critRule(x,by)}${pinned?` · <span style="color:#b26a00;">date pinned by hand</span>${can?` <a href="#" onclick="crRelink('${x.id}');return false;" style="color:var(--blue);">Relink</a>`:""}`:""}${x.source?" · "+escapeHtml(x.source):""}</div>
+        ${x.note?`<div style="font-size:11px;color:var(--text2);margin-top:3px;white-space:pre-wrap;">${escapeHtml(x.note)}</div>`:""}
+      </div>
+      <div style="text-align:right;display:flex;flex-direction:column;gap:3px;align-items:flex-end;">
+        <div class="crDate" style="font-size:12px;font-weight:700;color:var(--ink);">${d?critNiceDate(d):"—"}</div>
+        ${critChip(d,x.done)}
+        ${dateCtl}
+      </div>
+      ${can?`<div style="display:flex;gap:8px;padding-top:2px;">${iconBtn("pencil","Edit",`crEdit('${x.id}')`)}${iconBtn("trash","Delete",`crDelete('${x.id}')`)}</div>`:""}
+    </div>`;
+  }).join("");
+  const adder = can ? (crEditing==="new" ? crEditorHtml(list, null) : `<div style="padding-top:10px;"><button type="button" id="crAdd" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crEdit('new')"><i class="ti ti-plus"></i> Add date</button></div>`) : "";
+  el.innerHTML = `<div id="crBox" style="background:var(--card2);border:1px solid var(--border);border-left:4px solid ${accent};border-radius:8px;padding:14px 16px;margin:0 0 14px;">
+    <div id="crHeader" role="button" tabindex="0" aria-expanded="${!collapsed}" onclick="crToggleCollapse()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();crToggleCollapse();}" style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;margin-bottom:${collapsed?0:6}px;">
+      <div style="font-size:11px;font-weight:700;color:${accent};letter-spacing:.08em;text-transform:uppercase;flex:1;"><i class="ti ti-calendar-event"></i> Critical dates${collapsed?` <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:6px;">${summary}</span>`:""}</div>
+      <span style="font-size:11px;color:${accent};font-weight:600;white-space:nowrap;">${collapsed?"&#9660; Expand":"&#9650; Collapse"}</span>
+    </div>
+    ${collapsed?"":`<div id="crBody">${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?" Add the first one below.":""}</div>`}${adder}</div>`}
+  </div>`;
+}
+
+// ── Reminders ──────────────────────────────────────────────────
+function upcomingCritical(projects, horizonDays){
+  const today = todayStr(), end = dAdd(today, horizonDays), out = [];
+  (projects||[]).forEach(p=>{
+    if(["Closed","Dead"].includes(p.status)) return;
+    const list = critList(p); if(!list.length) return;
+    const eff = resolveCritical(list), by = {}; list.forEach(x=>by[x.id]=x);
+    list.forEach(x=>{ const d=eff[x.id]; if(!x.done && d && d<=end) out.push({p,x,d,rule:critRule(x,by)}); });
+  });
+  return out.sort((a,b)=>a.d<b.d?-1:a.d>b.d?1:0);
+}
+function renderDashCritical(projects){
+  const el = document.getElementById("dashCritical"); if(!el) return;
+  if(!projects.some(p=>critList(p).length)){ el.style.display="none"; el.innerHTML=""; return; }
+  const items = upcomingCritical(projects, 30), shown = items.slice(0,12);
+  el.style.display = "block";
+  el.innerHTML = `<p style="font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#ef6c00;margin:0 0 12px;"><i class="ti ti-calendar-event"></i> Upcoming critical dates <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);">next 30 days and overdue</span></p>` +
+    (shown.length ? shown.map(o=>`<div class="dashCritRow" onclick="goToProjectFromDash('${o.p.id}')" style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer;">
+        <div><div style="font-size:12px;font-weight:600;color:var(--ink);">${escapeHtml(o.x.label)}<span style="font-size:10px;font-weight:700;color:var(--gold);margin-left:6px;">→ ${escapeHtml(o.p.name)}</span></div>
+        <div style="font-size:10px;color:var(--muted);font-weight:600;">${critNiceDate(o.d)}</div></div>${critChip(o.d,false)}</div>`).join("") + (items.length>shown.length?`<div style="font-size:11px;color:var(--muted);padding-top:8px;">+ ${items.length-shown.length} more</div>`:"")
+    : '<p style="color:var(--muted);font-size:12px;margin:0;">No critical dates in the next 30 days.</p>');
+}
+function renderWeekCritical(){
+  const el = document.getElementById("weekCritical"); if(!el) return;
+  const items = upcomingCritical(state.projects, 7);
+  if(!items.length){ el.style.display="none"; el.innerHTML=""; return; }
+  const canMake = !reviewing && !isAdminRole() && !state.readOnly;
+  const has = o=>state.tasks.some(t=>!t.done && t.deadline===o.d && t.task===o.x.label && (t.title||"").split(" — ")[0]===o.p.name);
+  el.style.display = "block";
+  el.innerHTML = `<div style="background:var(--card2);border:1px solid var(--border);border-left:4px solid #ef6c00;border-radius:8px;padding:12px 16px;margin:0 0 14px;">
+    <div style="font-size:11px;font-weight:700;color:#ef6c00;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px;"><i class="ti ti-calendar-event"></i> Critical dates this week</div>` +
+    items.map((o,i)=>`<div class="weekCritRow" style="display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--border);">
+      <div style="flex:1;min-width:0;"><div style="font-size:12px;font-weight:600;color:var(--text);">${escapeHtml(o.x.label)} <span style="font-size:10px;font-weight:700;color:var(--gold);cursor:pointer;" onclick="goToProjectFromDash('${o.p.id}')">→ ${escapeHtml(o.p.name)}</span></div>
+      <div style="font-size:10px;color:var(--muted);font-weight:600;">${critNiceDate(o.d)}</div></div>
+      ${critChip(o.d,false)}
+      ${canMake?(has(o)?'<span style="font-size:10px;color:var(--muted);font-weight:600;">Task added</span>':`<button type="button" class="btn-ghost weekMakeTask" data-i="${i}" style="padding:3px 10px;font-size:10px;color:var(--ink);border-color:var(--border);">Make task</button>`):""}
+    </div>`).join("") + `</div>`;
+  el.querySelectorAll(".weekMakeTask").forEach(b=>b.onclick = async()=>{
+    const o = items[+b.dataset.i]; b.disabled = true;
+    const t = {id:uid(), title:o.p.name, task:o.x.label, status:"Not started", notes:o.rule, deadline:o.d, contact:"", done:false};
+    try{
+      const r = await apiFetch("/api/tasks","POST",{...t,week_id:state.weekId});
+      if(r && r.error) throw new Error(r.error);
+      state.tasks.push(t); render(); toast("✓ Task added","#2e7d32");
+    }catch(e){ b.disabled=false; toast("⚠ "+(e.message||"Could not add task"),"#c0392b"); }
+  });
+}
+
 function supPanelEl(){
   let el = document.getElementById("detailSupervisorPanel");
   if(!el){
@@ -3913,8 +4212,8 @@ function renderDashboard(){
   });
 
   // ── Pipeline bar chart — now project-based ─────────────────────
-  const statuses = ["Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other"];
-  const statusColors = ["#9e9e9e","#4a90c4","#1565c0","#7b1fa2","#6a1b9a","#2e7d32","#43a047","#c62828","#e65100"];
+  const statuses = ["Inquiry","RFP","Escrow","Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other"];
+  const statusColors = ["#78909c","#00838f","#ef6c00","#9e9e9e","#4a90c4","#1565c0","#7b1fa2","#6a1b9a","#2e7d32","#43a047","#c62828","#e65100"];
   const counts = statuses.map(s=>projects.filter(p=>p.status===s).length);
   const allTasks = [...tasks, ...archive];
 
@@ -3969,6 +4268,7 @@ function renderDashboard(){
     }
   });
 
+  try{ renderDashCritical(projects); }catch(e){ console.error(e); }
   // ── Due this week list ────────────────────────────────────────
   const dueDiv = document.getElementById("dashDueWeek");
   const dueTasks = tasks.filter(t=>!t.done && t.deadline && t.deadline >= today && t.deadline <= weekEnd());
@@ -4043,7 +4343,7 @@ function renderDashboard(){
   const CLOSED_STATUSES_DASH = ["Closed","Completed","Dead"];
   const activeProjs = projects.filter(p=>!CLOSED_STATUSES_DASH.includes(p.status));
   const typeColor = t => t==="Lease"?"#1565c0":t==="Purchase"?"#2e7d32":t==="Sale"?"#b8924f":t==="Renewal"?"#00838f":t==="Construction"?"#6d4c41":"#888";
-  const statusColors2 = {"Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#43a047","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
+  const statusColors2 = {"Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#43a047","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
 
   if(!activeProjs.length){
     projDiv.innerHTML = '<p style="color:var(--muted);font-size:12px;">'+(dashType==="all"?"No active projects yet.":"No active "+DEAL_GROUPS[dashType].label.toLowerCase()+" right now.")+'</p>';
