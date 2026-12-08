@@ -473,9 +473,31 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
         <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Square footage (SF)</label>
         <input id="pfSf" type="text" placeholder="e.g. 2,500" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;">
       </div>
-      <div>
-        <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Price per SF</label>
-        <input id="pfPriceSf" type="text" placeholder="e.g. $18.50" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;">
+      <div id="pfPriceRow" style="display:grid;grid-template-columns:1fr;gap:8px;">
+        <div style="min-width:0;">
+          <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Price per SF</label>
+          <input id="pfPriceSf" type="text" placeholder="e.g. $18.50" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;">
+        </div>
+        <div id="pfNnnWrap" style="display:none;min-width:0;">
+          <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">NNN</label>
+          <input id="pfNnn" type="text" inputmode="decimal" maxlength="7" placeholder="$0.00" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;">
+        </div>
+        <div id="pfTiWrap" style="display:none;min-width:0;">
+          <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">TI</label>
+          <input id="pfTi" type="text" inputmode="decimal" maxlength="7" placeholder="$0.00" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;">
+        </div>
+      </div>
+      <div id="pfTvWrap" style="display:none;">
+        <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Transaction value</label>
+        <input id="pfTv" type="text" inputmode="decimal" maxlength="20" placeholder="e.g. $450,000" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;">
+      </div>
+      <div id="pfTermWrap" style="display:none;">
+        <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Term of the lease</label>
+        <input id="pfTerm" type="text" maxlength="80" placeholder="e.g. 10 years" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;">
+      </div>
+      <div id="pfEscWrap" style="display:none;">
+        <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Rental escalations</label>
+        <input id="pfEsc" type="text" maxlength="300" placeholder="e.g. 3% annually" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;">
       </div>
       <div style="grid-column:1/-1;">
         <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:8px;">Project journal</label>
@@ -1021,7 +1043,8 @@ const REVIEW_WRITES_OK = [
   /^\/api\/admin-tasks\/[A-Za-z0-9_-]+$/,
   /^\/api\/me\/theme$/,
   /^\/api\/projects\/[A-Za-z0-9_-]+\/critical-dates$/,
-  /^\/api\/projects\/[A-Za-z0-9_-]+\/extract-dates$/
+  /^\/api\/projects\/[A-Za-z0-9_-]+\/extract-dates$/,
+  /^\/api\/projects\/[A-Za-z0-9_-]+\/landlord-work$/
 ];
 
 async function apiFetch(path, method="GET", body){
@@ -1394,13 +1417,13 @@ function renderProjectBoard(){
 
   const PRIORITY_ORDER = {"High":0,"Medium":1,"Low":2,"":3};
   const openProjects   = allFiltered
-    .filter(p=>!CLOSED_STATUSES.includes(p.status))
+    .filter(p=>!isClosedProject(p))
     .sort((a,b)=>(PRIORITY_ORDER[a.priority||""]??3)-(PRIORITY_ORDER[b.priority||""]??3));
-  const closedProjects = allFiltered.filter(p=>CLOSED_STATUSES.includes(p.status));
+  const closedProjects = allFiltered.filter(p=>isClosedProject(p));
 
   const typeColor  = t=>t==="Lease"?"#1565c0":t==="Purchase"?"#2e7d32":t==="Sale"?"#b8924f":t==="Renewal"?"#00838f":t==="Construction"?"#6d4c41":"#888";
   const statusBadge= s=>{
-    const colors = {"Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#2e7d32","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
+    const colors = {"Lease executed":"#00897b","Delivered":"#2e7d32","Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#2e7d32","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
     const c = colors[s]||"#888";
     return s?`<span style="font-size:10px;font-weight:700;color:${c};background:${c}18;padding:3px 10px;border-radius:999px;">${s}</span>`:"";
   };
@@ -1419,7 +1442,7 @@ function renderProjectBoard(){
 
     // Idle glow: flags projects that haven't been opened recently. Skipped for
     // closed/dead projects since those are expected to sit untouched.
-    const idleDays      = CLOSED_STATUSES.includes(p.status) ? 0 : daysSince(p.last_opened_at);
+    const idleDays      = isClosedProject(p) ? 0 : daysSince(p.last_opened_at);
     const isStaleRed    = idleDays >= 14;
     const isStaleYellow = !isStaleRed && idleDays >= 7;
     const glowColor     = isStaleRed ? "#c62828" : isStaleYellow ? "#f9a825" : null;
@@ -1465,7 +1488,7 @@ function renderProjectBoard(){
           ${glowColor?`<span style="font-size:10px;font-weight:700;color:${glowColor};background:${glowColor}18;padding:3px 9px;border-radius:999px;white-space:nowrap;"><i class="ti ti-clock-pause" style="margin-right:3px;"></i>${idleDays}d idle</span>`:""}
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
-          ${(p.sf||p.price_per_sf)?`<span style="font-size:11px;color:var(--muted);">${p.sf?p.sf+" SF":""} ${p.price_per_sf?"· "+p.price_per_sf+"/SF":""}</span>`:""}
+          ${(p.sf||p.price_per_sf||p.nnn||p.ti)?`<span style="font-size:11px;color:var(--muted);">${p.sf?p.sf+" SF":""} ${p.price_per_sf?"· "+p.price_per_sf+"/SF":""}${p.nnn?" · NNN "+escapeHtml(money(p.nnn)):""}${p.ti?" · TI "+escapeHtml(money(p.ti)):""}</span>`:""}
           <span style="font-size:11px;color:var(--muted);">${taskCount} task${taskCount!==1?"s":""}</span>
         </div>
       </div>
@@ -1600,6 +1623,11 @@ function openProjectDetail(projectId){
     p.prospect&& `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-user"></i> ${p.prospect}</span>`,
     p.sf      && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-ruler"></i> ${p.sf} SF</span>`,
     p.price_per_sf && `<span style="font-size:11px;color:#cfd6dd;">$${p.price_per_sf}/SF</span>`,
+    p.nnn && `<span style="font-size:11px;color:#cfd6dd;">NNN ${escapeHtml(money(p.nnn))}</span>`,
+    p.ti && `<span style="font-size:11px;color:#cfd6dd;">TI ${escapeHtml(money(p.ti))}</span>`,
+    p.transaction_value && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-cash"></i> ${escapeHtml(money(p.transaction_value))}</span>`,
+    p.lease_term && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-calendar-time"></i> ${escapeHtml(p.lease_term)}</span>`,
+    p.rent_escalations && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-trending-up"></i> ${escapeHtml(p.rent_escalations)}</span>`,
   ].filter(Boolean).join("");
 
   // Notes journal
@@ -1642,6 +1670,7 @@ function openProjectDetail(projectId){
   renderDetailArchive(p);
   document.getElementById("btnDetailReassign").style.display = canSupervise() ? "" : "none";
   renderCriticalPanel(p);
+  renderLandlordPanel(p);
   renderSupervisorPanel(p);
   renderLeaseAdminPanel(p);
 }
@@ -2149,13 +2178,13 @@ let formKeysToDelete   = [];     // already-saved files the user removed; delete
 
 // Which kind of file? Works on a filename or a storage key (both end in the extension).
 function fileExt(nameOrKey){
-  const m = /\.(pdf|docx|doc)$/i.exec(nameOrKey || "");
+  const m = /\.(pdf|docx|doc|jpg|png)$/i.exec(nameOrKey || "");
   return m ? m[1].toLowerCase() : "";
 }
 function fileIconHtml(nameOrKey, extraStyle){
   const ext   = fileExt(nameOrKey);
-  const icon  = ext==="pdf" ? "ti-file-type-pdf" : ext==="docx" ? "ti-file-type-docx" : ext==="doc" ? "ti-file-type-doc" : "ti-file";
-  const color = ext==="pdf" ? "#e57373" : "#5b9bd5";     // red for PDF, Word-blue for .doc/.docx
+  const icon  = ext==="pdf" ? "ti-file-type-pdf" : ext==="docx" ? "ti-file-type-docx" : ext==="doc" ? "ti-file-type-doc" : (ext==="jpg"||ext==="png") ? "ti-photo" : "ti-file";
+  const color = ext==="pdf" ? "#e57373" : (ext==="jpg"||ext==="png") ? "#66bb6a" : "#5b9bd5";     // red for PDF, Word-blue for .doc/.docx
   return `<i class="ti ${icon}" style="font-size:14px;color:${color};${extraStyle||""}"></i>`;
 }
 
@@ -2189,10 +2218,10 @@ function validateAttachmentFiles(files){
   return ok;
 }
 
-async function uploadAttachmentFile(projectId, file){
+async function uploadAttachmentFile(projectId, file, forWork){
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(API+"/api/projects/"+encodeURIComponent(projectId)+"/attachments", {
+  const res = await fetch(API+"/api/projects/"+encodeURIComponent(projectId)+"/attachments"+(forWork?"?for=work":""), {
     method:"POST",
     headers:{"Authorization":"Bearer "+getToken()},   // no Content-Type: the browser sets the multipart boundary itself
     body:fd
@@ -2219,9 +2248,9 @@ async function uploadAllAttachments(projectId, files){
   }
 }
 
-async function deleteStoredFile(projectId, key){   // best-effort; failures only get logged
+async function deleteStoredFile(projectId, key, forWork){   // best-effort; failures only get logged
   try {
-    await fetch(API+"/api/projects/"+encodeURIComponent(projectId)+"/attachments?key="+encodeURIComponent(key), {
+    await fetch(API+"/api/projects/"+encodeURIComponent(projectId)+"/attachments?key="+encodeURIComponent(key)+(forWork?"&for=work":""), {
       method:"DELETE", headers:{"Authorization":"Bearer "+getToken()}
     });
   } catch(e){ console.error("Could not delete file:", e); }
@@ -2231,7 +2260,7 @@ async function deleteStoredFile(projectId, key){   // best-effort; failures only
 function startDownload(url){ window.location.href = url; }
 
 async function openAttachment(att){
-  const isPdf = fileExt(att.key) === "pdf";
+  const isPdf = ["pdf","jpg","png"].includes(fileExt(att.key));   // PDFs and pictures open in a tab; Word downloads
   // For PDFs, open the tab right away (before the network call) so popup blockers allow it.
   const w = isPdf ? window.open("", "_blank") : null;
   try {
@@ -2584,6 +2613,12 @@ function showProjectForm(project){
   document.getElementById("pfPriority").value = project?.priority     || "";
   document.getElementById("pfSf").value      = project?.sf           || "";
   document.getElementById("pfPriceSf").value = project?.price_per_sf || "";
+  document.getElementById("pfNnn").value  = project?.nnn  || "";
+  document.getElementById("pfTi").value   = project?.ti   || "";
+  document.getElementById("pfTv").value   = project?.transaction_value || "";
+  document.getElementById("pfTerm").value = project?.lease_term || "";
+  document.getElementById("pfEsc").value  = project?.rent_escalations || "";
+  updateLeaseFields();
   document.getElementById("pfNewNote").value = "";
   currentFormNotes = parseNotes(project?.notes || "");
   formEditingNoteIdx = null;
@@ -2632,7 +2667,8 @@ async function deleteProject(id){
 }
 
 document.getElementById("btnAddProject").onclick = () => showProjectForm(null);
-document.getElementById("pfType").addEventListener("change", ()=>{ const sel=document.getElementById("pfStatus"); fillStatusOptions(document.getElementById("pfType").value, sel.value); });
+document.getElementById("pfType").addEventListener("change", ()=>{ const sel=document.getElementById("pfStatus"); fillStatusOptions(document.getElementById("pfType").value, sel.value); updateLeaseFields(); });
+document.getElementById("pfStatus").addEventListener("change", updateLeaseFields);
 document.getElementById("pfCancel").onclick = () => {
   pendingLeadId = null;
   discardFormUploads();     // throw away any files uploaded in this session but never saved
@@ -2668,6 +2704,8 @@ document.getElementById("pfSave").onclick = async () => {
   const priority    = document.getElementById("pfPriority").value;
   const sf          = document.getElementById("pfSf").value.trim();
   const price_per_sf= document.getElementById("pfPriceSf").value.trim();
+  const nnn = document.getElementById("pfNnn").value.trim(), ti = document.getElementById("pfTi").value.trim();
+  const transaction_value = document.getElementById("pfTv").value.trim(), lease_term = document.getElementById("pfTerm").value.trim(), rent_escalations = document.getElementById("pfEsc").value.trim();
   const notes       = serializeNotes(currentFormNotes);
   const contacts    = serializeProjectContacts(currentProjectContacts);
   if(!name){ alert("Project name is required"); return; }
@@ -2678,8 +2716,8 @@ document.getElementById("pfSave").onclick = async () => {
   const id     = isEdit ? editingProjectId : (formProjectId || uid());
   try {
     const resp = isEdit
-      ? await apiFetch("/api/projects/"+id, "PUT",  {name,address,prospect,type,sf,price_per_sf,status,notes,contacts,priority,files})
-      : await apiFetch("/api/projects",     "POST", {id,name,address,prospect,type,sf,price_per_sf,status,notes,contacts,priority,files,leadContactId: pendingLeadId||undefined});
+      ? await apiFetch("/api/projects/"+id, "PUT",  {name,address,prospect,type,sf,price_per_sf,status,notes,contacts,priority,files,nnn,ti,transaction_value,lease_term,rent_escalations})
+      : await apiFetch("/api/projects",     "POST", {id,name,address,prospect,type,sf,price_per_sf,status,notes,contacts,priority,files,nnn,ti,transaction_value,lease_term,rent_escalations,leadContactId: pendingLeadId||undefined});
     if(resp && resp.error) throw new Error(resp.error);
   } catch(e){
     // Nothing was saved. Keep the form open (and the file bookkeeping intact) so the user can retry or cancel.
@@ -2689,11 +2727,11 @@ document.getElementById("pfSave").onclick = async () => {
   }
   if(isEdit){
     const p = (state.projects||[]).find(x=>x.id===id);
-    if(p){ p.name=name; p.address=address; p.prospect=prospect; p.type=type; p.sf=sf; p.price_per_sf=price_per_sf; p.status=status; p.notes=notes; p.contacts=contacts; p.priority=priority; p.files=files; }
+    if(p){ p.name=name; p.address=address; p.prospect=prospect; p.type=type; p.sf=sf; p.price_per_sf=price_per_sf; p.status=status; p.notes=notes; p.contacts=contacts; p.priority=priority; p.files=files; Object.assign(p,{nnn,ti,transaction_value,lease_term,rent_escalations}); }
     toast("Project updated","#2e7d32");
   } else {
     if(!state.projects) state.projects=[];
-    state.projects.push({id,name,address,prospect,type,sf,price_per_sf,status,notes,contacts,priority,files});
+    state.projects.push({id,name,address,prospect,type,sf,price_per_sf,status,notes,contacts,priority,files,nnn,ti,transaction_value,lease_term,rent_escalations});
     if(pendingLeadId){ const lc=(state.contacts||[]).find(x=>x.id===pendingLeadId); if(lc && lc.lead_to===(state.me&&state.me.id)) lc.lead_project_id=id; pendingLeadId=null; }
     toast("Project added","#2e7d32");
   }
@@ -3283,7 +3321,8 @@ let supEditing = null;   // {kind:"note"|"task", id}
 // Sales and purchases move through their own steps; every other deal keeps the general list.
 const SALE_STATUSES  = ["Inquiry","LOI","RFP","PSA","Escrow","Closed","Dead"];
 const OTHER_STATUSES = ["Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other","Land Prep","Ground Up Build","Interior Finishout","Delivered"];
-function statusListFor(type){ return ["Sale","Purchase"].includes(type) ? SALE_STATUSES : OTHER_STATUSES; }
+const LEASE_STATUSES = ["Inquiry","LOI","Lease agreement","Lease executed","Delivered","Dead"];
+function statusListFor(type){ return ["Sale","Purchase"].includes(type) ? SALE_STATUSES : isLeaseType(type) ? LEASE_STATUSES : OTHER_STATUSES; }
 function fillStatusOptions(type, current){
   const sel = document.getElementById("pfStatus");
   const list = statusListFor(type).slice();
@@ -3361,7 +3400,6 @@ function canEditCrit(p){
   if(isAdminRole()) return p.status==="Escrow";          // the Lease Admin works the dates of projects in escrow
   return myRole()==="owner" || myRole()==="supervisor" || p.owner_id===state.me.id;
 }
-function critVisible(p){ return ["sale","purchase"].includes(dealGroupOf(p)) && (critList(p).length>0 || p.status==="Escrow"); }
 
 let crEditing = null, crCollapsed = false, crProjId = null;
 try{ crCollapsed = localStorage.getItem("kd_crCollapsed")==="1"; }catch(e){}
@@ -3399,7 +3437,7 @@ async function crApply(mutate){
 // ── Read a PSA: upload, review what was found, then add it ─────
 let crReview = null, crReading = false;
 async function crReadPsa(input, mode){
-  mode = mode==="list" ? "list" : "psa";
+  mode = mode==="list" ? "list" : mode==="lease" ? "lease" : "psa";
   const p = currentProject(), file = input.files && input.files[0]; input.value = "";
   if(!p || !file) return;
   if(file.size > 15*1024*1024){ toast("That file is over 15 MB","#c0392b"); return; }
@@ -3409,33 +3447,47 @@ async function crReadPsa(input, mode){
     const res = await fetch(API+"/api/projects/"+p.id+"/extract-dates", { method:"POST", headers:{Authorization:"Bearer "+getToken()}, body:fd });
     let j = {}; try{ j = await res.json(); }catch(e){}
     if(!res.ok || !j.ok){ toast("⚠ "+(j.error||"Could not read that file"),"#c0392b"); }
-    else if(!j.dates.length){ toast("No dates were found in that file","#b26a00"); }
-    else { crReview = { items:j.dates, summary:j.summary||"", fileName:j.fileName||file.name, mode, picked:new Set(j.dates.map(d=>d.id)) }; crCollapsed = false; }
+    else if(!j.dates.length && !(j.work||[]).length){ toast("No dates were found in that file","#b26a00"); }
+    else { const work = j.work||[]; crReview = { items:j.dates, work, summary:j.summary||"", fileName:j.fileName||file.name, mode, picked:new Set(j.dates.map(d=>d.id)), pickedWork:new Set(work.map(w=>w.id)) }; crCollapsed = false; }
   }catch(e){ toast("⚠ "+(e.message||"Could not read that file"),"#c0392b"); }
   crReading = false;
   if(currentProject() && currentProject().id===p.id) renderCriticalPanel(p);
 }
 function crReviewToggle(id){ if(!crReview) return; crReview.picked.has(id) ? crReview.picked.delete(id) : crReview.picked.add(id); const p=currentProject(); if(p) renderCriticalPanel(p); }
+function crReviewToggleWork(id){ if(!crReview) return; crReview.pickedWork.has(id) ? crReview.pickedWork.delete(id) : crReview.pickedWork.add(id); const p=currentProject(); if(p) renderCriticalPanel(p); }
 function crReviewDiscard(){ crReview = null; const p=currentProject(); if(p) renderCriticalPanel(p); }
 async function crReviewAccept(replace){
   if(!crReview) return;
   const items = crReview.items, eff = resolveCritical(items), picked = items.filter(x=>crReview.picked.has(x.id));
-  if(!picked.length){ toast("Tick at least one date","#c0392b"); return; }
-  const idMap = {}; picked.forEach(x=>idMap[x.id]=uid());
-  const added = picked.map(x=>{
-    const e = { ...x, id:idMap[x.id] };
-    if(x.kind==="calc"){
-      if(idMap[x.base]) e.base = idMap[x.base];
-      else { e.date = eff[x.id]||""; e.kind = e.date ? "fixed" : "event"; e.base=""; e.offset=0; }   // its starting date wasn't added
-    }
-    return e;
-  });
-  const ok = await crApply(list=>replace ? added : list.concat(added));
-  if(ok){ crReview = null; const p=currentProject(); if(p) renderCriticalPanel(p); toast("✓ "+added.length+" critical dates added","#2e7d32"); }
+  const work = (crReview.work||[]).filter(w=>crReview.pickedWork.has(w.id));
+  if(!picked.length && !work.length){ toast("Tick at least one item","#c0392b"); return; }
+  let ok = true;
+  if(picked.length){
+    const idMap = {}; picked.forEach(x=>idMap[x.id]=uid());
+    const added = picked.map(x=>{
+      const e = { ...x, id:idMap[x.id] };
+      if(x.kind==="calc"){
+        if(idMap[x.base]) e.base = idMap[x.base];
+        else { e.date = eff[x.id]||""; e.kind = e.date ? "fixed" : "event"; e.base=""; e.offset=0; }   // its starting date wasn't added
+      }
+      return e;
+    });
+    ok = await crApply(list=>replace ? added : list.concat(added));
+  }
+  if(ok && work.length){
+    const addedWork = work.map(w=>({ ...w, id:uid(), files:[], date:"", done:false }));
+    ok = await lwApply(list=>replace ? addedWork : list.concat(addedWork));
+  }
+  if(ok){ crReview = null; const p=currentProject(); if(p) renderCriticalPanel(p); toast("✓ "+(picked.length?picked.length+" critical dates":"")+(picked.length&&work.length?" and ":"")+(work.length?work.length+" landlord's work items":"")+" added","#2e7d32"); }
 }
 function crReviewHtml(by){
   const r = crReview, eff = resolveCritical(r.items), p = currentProject();
-  const has = critList(p).length>0, n = r.picked.size;
+  const has = critList(p).length>0 || lwList(p).length>0, n = r.picked.size + (r.pickedWork||new Set()).size;
+  const workRows = (r.work||[]).map(w=>`<div class="crRevWork" style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);align-items:flex-start;">
+      <input type="checkbox" ${r.pickedWork.has(w.id)?"checked":""} onchange="crReviewToggleWork('${w.id}')" style="margin-top:3px;">
+      <div style="flex:1;min-width:0;"><div style="font-size:12px;font-weight:600;color:var(--text);">${escapeHtml(w.label)}</div>
+        ${w.note?`<div style="font-size:11px;color:var(--text2);margin-top:2px;white-space:pre-wrap;">${escapeHtml(w.note)}</div>`:""}
+        ${w.source?`<div style="font-size:10px;color:var(--muted);font-weight:600;margin-top:2px;">${escapeHtml(w.source)}</div>`:""}</div></div>`).join("");
   const rows = r.items.map(x=>`<div class="crRevRow" style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);align-items:flex-start;">
       <input type="checkbox" ${r.picked.has(x.id)?"checked":""} onchange="crReviewToggle('${x.id}')" style="margin-top:3px;">
       <div style="flex:1;min-width:0;"><div style="font-size:12px;font-weight:600;color:var(--text);">${escapeHtml(x.label)}</div>
@@ -3444,10 +3496,11 @@ function crReviewHtml(by){
         ${x.note?`<div style="font-size:11px;color:#b26a00;margin-top:2px;">${escapeHtml(x.note)}</div>`:""}</div>
       <div style="font-size:12px;font-weight:700;color:var(--ink);white-space:nowrap;">${eff[x.id]?critNiceDate(eff[x.id]):"—"}</div></div>`).join("");
   return `<div id="crReview" style="border:1px solid #ef6c00;border-radius:8px;padding:12px 14px;margin:0 0 12px;background:var(--card);">
-    <div style="font-size:12px;font-weight:700;color:var(--ink);"><i class="ti ti-file-search"></i> ${r.items.length} dates found in ${escapeHtml(r.fileName)} <span style="font-weight:600;color:var(--muted);">(${r.mode==="list"?"date list":"PSA"})</span></div>
+    <div style="font-size:12px;font-weight:700;color:var(--ink);"><i class="ti ti-file-search"></i> ${r.items.length} date${r.items.length===1?"":"s"}${(r.work||[]).length?` and ${r.work.length} landlord's work item${r.work.length===1?"":"s"}`:""} found in ${escapeHtml(r.fileName)} <span style="font-weight:600;color:var(--muted);">(${r.mode==="list"?"date list":r.mode==="lease"?"lease":"PSA"})</span></div>
     ${r.summary?`<div style="font-size:11px;color:var(--text2);margin:4px 0;">${escapeHtml(r.summary)}</div>`:""}
-    <div style="font-size:11px;color:#b26a00;margin:4px 0 6px;font-weight:600;">Read before adding: check each date against the ${crReview.mode==="list"?"list":"contract"}. Dates shown as — need a date once the milestone happens.</div>
-    ${rows}
+    <div style="font-size:11px;color:#b26a00;margin:4px 0 6px;font-weight:600;">Read before adding: check each date against the ${crReview.mode==="list"?"list":crReview.mode==="lease"?"lease":"contract"}. Dates shown as — need a date once the milestone happens.</div>
+    ${r.items.length?rows:""}
+    ${workRows?`<div style="font-size:11px;font-weight:700;color:#00897b;letter-spacing:.06em;text-transform:uppercase;margin:12px 0 2px;"><i class="ti ti-hammer"></i> Landlord's work</div>${workRows}`:""}
     <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
       <button type="button" id="crRevAdd" class="btn-gold" style="padding:4px 14px;font-size:10px;" onclick="crReviewAccept(false)">${has?"Add":"Use"} ${n} selected</button>
       ${has?`<button type="button" id="crRevReplace" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crReviewAccept(true)">Replace existing with selected</button>`:""}
@@ -3573,16 +3626,16 @@ function renderCriticalPanel(p){
     </div>`;
   }).join("");
   const adder = can ? (crEditing==="new" ? crEditorHtml(list, null) : `<div style="padding-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;"><button type="button" id="crAdd" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crEdit('new')"><i class="ti ti-plus"></i> Add date</button>
-    <button type="button" id="crPsaBtn" class="btn-ghost" ${crReading?"disabled":""} style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="document.getElementById('crPsaFile').click()"><i class="ti ti-file-upload"></i> ${crReading?"Reading… (about a minute)":"Read PSA"}</button>
+    <button type="button" id="crPsaBtn" class="btn-ghost" ${crReading?"disabled":""} style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="document.getElementById('crPsaFile').click()"><i class="ti ti-file-upload"></i> ${crReading?"Reading… (about a minute)":(dealGroupOf(p)==="lease"?"Read lease":"Read PSA")}</button>
     <button type="button" id="crListBtn" class="btn-ghost" ${crReading?"disabled":""} style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="document.getElementById('crListFile').click()"><i class="ti ti-list-details"></i> Read date list</button>
-    <input type="file" id="crPsaFile" accept=".pdf,.docx,application/pdf" style="display:none;" onchange="crReadPsa(this,'psa')">
+    <input type="file" id="crPsaFile" accept=".pdf,.docx,application/pdf" style="display:none;" onchange="crReadPsa(this,'${dealGroupOf(p)==="lease"?"lease":"psa"}')">
     <input type="file" id="crListFile" accept=".pdf,.docx,application/pdf" style="display:none;" onchange="crReadPsa(this,'list')"></div>`) : "";
   el.innerHTML = `<div id="crBox" style="background:var(--card2);border:1px solid var(--border);border-left:4px solid ${accent};border-radius:8px;padding:14px 16px;margin:0 0 14px;">
     <div id="crHeader" role="button" tabindex="0" aria-expanded="${!collapsed}" onclick="crToggleCollapse()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();crToggleCollapse();}" style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;margin-bottom:${collapsed?0:6}px;">
       <div style="font-size:11px;font-weight:700;color:${accent};letter-spacing:.08em;text-transform:uppercase;flex:1;"><i class="ti ti-calendar-event"></i> Critical dates${collapsed?` <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:6px;">${summary}</span>`:""}</div>
       <span style="font-size:11px;color:${accent};font-weight:600;white-space:nowrap;">${collapsed?"&#9660; Expand":"&#9650; Collapse"}</span>
     </div>
-    ${collapsed?"":`<div id="crBody">${crReview&&can?crReviewHtml():""}${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?" Add one below, or use Read PSA or Read date list to pull them from a document.":""}</div>`}${adder}</div>`}
+    ${collapsed?"":`<div id="crBody">${crReview&&can?crReviewHtml():""}${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?` Add one below, or use ${dealGroupOf(p)==="lease"?"Read lease":"Read PSA"} or Read date list to pull them from a document.`:""}</div>`}${adder}</div>`}
   </div>`;
 }
 
@@ -3590,7 +3643,8 @@ function renderCriticalPanel(p){
 function upcomingCritical(projects, horizonDays){
   const today = todayStr(), end = dAdd(today, horizonDays), out = [];
   (projects||[]).forEach(p=>{
-    if(["Closed","Dead"].includes(p.status)) return;
+    if(isClosedProject(p)) return;
+    lwList(p).forEach(w=>{ if(!w.done && w.date && w.date<=end) out.push({p,x:{label:"Landlord's work: "+w.label},d:w.date,rule:"Landlord's work"}); });
     const list = critList(p); if(!list.length) return;
     const eff = resolveCritical(list), by = {}; list.forEach(x=>by[x.id]=x);
     list.forEach(x=>{ const d=eff[x.id]; if(!x.done && d && d<=end) out.push({p,x,d,rule:critRule(x,by)}); });
@@ -3599,7 +3653,7 @@ function upcomingCritical(projects, horizonDays){
 }
 function renderDashCritical(projects){
   const el = document.getElementById("dashCritical"); if(!el) return;
-  if(!projects.some(p=>critList(p).length)){ el.style.display="none"; el.innerHTML=""; return; }
+  if(!projects.some(p=>critList(p).length || lwList(p).some(w=>w.date))){ el.style.display="none"; el.innerHTML=""; return; }
   const items = upcomingCritical(projects, 30), shown = items.slice(0,12);
   el.style.display = "block";
   el.innerHTML = `<p style="font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:#ef6c00;margin:0 0 12px;"><i class="ti ti-calendar-event"></i> Upcoming critical dates <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);">next 30 days and overdue</span></p>` +
@@ -3632,6 +3686,175 @@ function renderWeekCritical(){
       state.tasks.push(t); render(); toast("✓ Task added","#2e7d32");
     }catch(e){ b.disabled=false; toast("⚠ "+(e.message||"Could not add task"),"#c0392b"); }
   });
+}
+
+// ── Leases: statuses, closed test, money display ───────────────
+function isLeaseType(t){ return t==="Lease" || t==="Renewal"; }
+const LOI_REACHED = ["LOI","Lease agreement","Lease executed","Delivered"];
+function isClosedProject(p){
+  if(["Closed","Completed","Dead"].includes(p.status)) return true;
+  return p.status==="Delivered" && isLeaseType(p.type);       // a delivered lease is finished (for construction, Delivered is not)
+}
+function money(v){ v = String(v||"").trim(); return /^[\d.,]+$/.test(v) ? "$"+v : v; }
+// NNN / TI sit beside Price per SF on leases; from LOI on, the lease also has a transaction value, term and escalations.
+function updateLeaseFields(){
+  const lease = isLeaseType(document.getElementById("pfType").value);
+  const status = document.getElementById("pfStatus").value;
+  const has = ["pfTv","pfTerm","pfEsc"].some(i=>document.getElementById(i).value.trim());
+  const loi = lease && (LOI_REACHED.includes(status) || has);
+  const show = (id,on)=>document.getElementById(id).style.display = on ? "block" : "none";
+  show("pfNnnWrap", lease); show("pfTiWrap", lease);
+  document.getElementById("pfPriceRow").style.gridTemplateColumns = lease ? "1fr 1fr 1fr" : "1fr";
+  show("pfTvWrap", loi); show("pfTermWrap", loi); show("pfEscWrap", loi);
+}
+
+// ── Landlord's work (leases at Lease executed) ─────────────────
+const LW_ACCEPT_EXT = ["pdf","doc","docx","jpg","jpeg","png"];
+function lwList(p){ try{ const a=JSON.parse(p.landlord_work||"[]"); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function lwVisible(p){ return isLeaseType(p.type) && (lwList(p).length>0 || ["Lease executed","Delivered"].includes(p.status)); }
+function critVisible(p){
+  const g = dealGroupOf(p), has = critList(p).length>0;
+  if(g==="sale" || g==="purchase") return has || p.status==="Escrow";
+  if(g==="lease") return has || ["Lease executed","Delivered"].includes(p.status);
+  return false;
+}
+let lwEditing = null, lwCollapsed = false, lwProjId = null, lwFileFor = null;
+try{ lwCollapsed = localStorage.getItem("kd_lwCollapsed")==="1"; }catch(e){}
+function lwToggleCollapse(){
+  lwCollapsed = !lwCollapsed;
+  try{ localStorage.setItem("kd_lwCollapsed", lwCollapsed?"1":"0"); }catch(e){}
+  const p=currentProject(); if(p) renderLandlordPanel(p);
+}
+function lwEl(){
+  let el = document.getElementById("detailLandlordPanel");
+  if(!el){
+    el = document.createElement("div"); el.id = "detailLandlordPanel";
+    const tableWrap = document.getElementById("detailTaskBody").closest("div[style*='overflow-x']");
+    tableWrap.parentNode.insertBefore(el, tableWrap);
+  }
+  return el;
+}
+async function lwApply(mutate){
+  const p = currentProject(); if(!p) return false;
+  const list = JSON.parse(JSON.stringify(lwList(p)));
+  const next = mutate(list);
+  if(!next) return false;
+  try{
+    const r = await apiFetch("/api/projects/"+p.id+"/landlord-work","PUT",{items:next});
+    if(!r || r.error || !r.ok){ toast("⚠ "+((r&&r.error)||"Save failed"),"#c0392b"); renderLandlordPanel(p); return false; }
+    p.landlord_work = r.landlord_work; lwEditing = null; renderLandlordPanel(p);
+    try{ renderWeekCritical(); }catch(e){}
+    return true;
+  }catch(e){ toast("⚠ "+(e.message||"Save failed"),"#c0392b"); renderLandlordPanel(p); return false; }
+}
+function lwEdit(id){ lwEditing = id; lwCollapsed = false; const p=currentProject(); if(p) renderLandlordPanel(p); }
+function lwCancel(){ lwEditing = null; const p=currentProject(); if(p) renderLandlordPanel(p); }
+function lwToggleDone(id){ lwApply(l=>{ const x=l.find(e=>e.id===id); if(!x) return null; x.done=!x.done; return l; }); }
+function lwSetDate(id,v){ lwApply(l=>{ const x=l.find(e=>e.id===id); if(!x) return null; x.date=v||""; return l; }); }
+function lwDelete(id){
+  const p=currentProject(); const x=p && lwList(p).find(e=>e.id===id); if(!x) return;
+  const n=(x.files||[]).length;
+  if(!confirm(`Delete "${x.label}"${n?` and its ${n} file${n===1?"":"s"}`:""}?`)) return;
+  lwApply(l=>l.filter(e=>e.id!==id));
+}
+function lwSaveEdit(){
+  const label = document.getElementById("lwfLabel").value.trim();
+  if(!label){ toast("Give the item a name","#c0392b"); return; }
+  const note = document.getElementById("lwfNote").value.trim(), date = document.getElementById("lwfDate").value||"";
+  lwApply(l=>{
+    if(lwEditing==="new") l.push({id:uid(),label,note,date,done:false,source:"",files:[]});
+    else { const x=l.find(e=>e.id===lwEditing); if(!x) return null; Object.assign(x,{label,note,date}); }
+    return l;
+  });
+}
+function lwPickFile(id){
+  lwFileFor = id;
+  const inp = document.getElementById("lwFileInput"); inp.value = ""; inp.click();
+}
+async function lwAddFiles(files){
+  const p = currentProject(), id = lwFileFor; if(!p || !id) return;
+  const good = [];
+  for(const f of files){
+    const m = /\.([A-Za-z0-9]+)$/.exec(f.name||"");
+    if(!m || !LW_ACCEPT_EXT.includes(m[1].toLowerCase())){ toast('"'+f.name+'" is not a PDF, Word, JPG or PNG file',"#c0392b"); continue; }
+    if(f.size > MAX_ATTACH_MB*1024*1024){ toast('"'+f.name+'" is over '+MAX_ATTACH_MB+' MB',"#c0392b"); continue; }
+    good.push(f);
+  }
+  if(!good.length) return;
+  const up = [];
+  try{
+    toast("Uploading…");
+    for(const f of good) up.push(await uploadAttachmentFile(p.id, f, true));
+  }catch(e){
+    await Promise.all(up.map(a=>deleteStoredFile(p.id, a.key, true)));
+    toast(e.message||"Upload failed","#c0392b"); return;
+  }
+  const ok = await lwApply(l=>{ const x=l.find(e=>e.id===id); if(!x) return null; x.files=(x.files||[]).concat(up); return l; });
+  if(!ok) await Promise.all(up.map(a=>deleteStoredFile(p.id, a.key, true)));
+  else toast("✓ File added","#2e7d32");
+}
+function lwOpenFile(id,j){ const p=currentProject(); const x=p&&lwList(p).find(e=>e.id===id); const f=x&&(x.files||[])[j]; if(f) openAttachment(f); }
+function lwRemoveFile(id,j){
+  const p=currentProject(); const x=p&&lwList(p).find(e=>e.id===id); const f=x&&(x.files||[])[j]; if(!f) return;
+  if(!confirm(`Remove "${f.name}"?`)) return;
+  lwApply(l=>{ const y=l.find(e=>e.id===id); if(!y) return null; y.files=(y.files||[]).filter((_,k)=>k!==j); return l; });
+}
+function lwEditorHtml(x){
+  const inp = "padding:6px 10px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:12px;background:var(--card);color:var(--text);";
+  return `<div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
+    <input id="lwfLabel" value="${escapeHtml(x.label||"")}" placeholder="Work item, e.g. Deliver HVAC operational" style="${inp}width:100%;box-sizing:border-box;">
+    <textarea id="lwfNote" placeholder="Details (optional)" style="${inp}width:100%;box-sizing:border-box;min-height:60px;resize:vertical;">${escapeHtml(x.note||"")}</textarea>
+    <div style="display:flex;gap:8px;align-items:center;"><input id="lwfDate" type="date" value="${escapeHtml(x.date||"")}" style="${inp}width:auto;"><span style="font-size:11px;color:var(--muted);">Target date (optional)</span></div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn-gold" style="padding:4px 14px;font-size:10px;" onclick="lwSaveEdit()">Save</button>
+      <button type="button" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="lwCancel()">Cancel</button>
+    </div></div>`;
+}
+function renderLandlordPanel(p){
+  const el = lwEl();
+  if(lwProjId !== p.id){ lwProjId = p.id; lwEditing = null; }
+  if(!lwVisible(p)){ el.style.display="none"; el.innerHTML=""; return; }
+  el.style.display = "block";
+  const list = lwList(p), can = canEditCrit(p), accent = "#00897b";
+  const sorted = list.slice().sort((a,b)=>{
+    if(a.done!==b.done) return a.done?1:-1;
+    if(!a.date && !b.date) return 0; if(!a.date) return 1; if(!b.date) return -1;
+    return a.date<b.date?-1:a.date>b.date?1:0;
+  });
+  const left = list.filter(x=>!x.done).length;
+  const collapsed = lwCollapsed && !lwEditing;
+  const summary = list.length ? `${left} of ${list.length} open` : "none yet";
+  const iconBtn = (icon,title,js)=>`<i class="ti ti-${icon}" title="${title}" onclick="${js}" style="cursor:pointer;color:var(--muted);font-size:14px;"></i>`;
+  const rows = sorted.map(x=>{
+    if(lwEditing===x.id && can) return lwEditorHtml(x);
+    const files = (x.files||[]).map((f,j)=>fileChipHtml(f,"form",`lwOpenFile('${x.id}',${j})`,`lwRemoveFile('${x.id}',${j})`,!can)).join("");
+    return `<div class="lwRow" data-id="${x.id}" style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);align-items:flex-start;${x.done?"opacity:.65;":""}">
+      <input type="checkbox" ${x.done?"checked":""} ${can?"":"disabled"} onchange="lwToggleDone('${x.id}')" title="Mark complete" style="margin-top:3px;">
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:12px;font-weight:600;color:var(--text);${x.done?"text-decoration:line-through;":""}">${escapeHtml(x.label)}</div>
+        ${x.note?`<div style="font-size:11px;color:var(--text2);margin-top:3px;white-space:pre-wrap;">${escapeHtml(x.note)}</div>`:""}
+        ${x.source?`<div style="font-size:10px;color:var(--muted);font-weight:600;margin-top:2px;">${escapeHtml(x.source)}</div>`:""}
+        <div class="lwFiles" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center;">${files}${can?`<button type="button" class="btn-ghost lwAddFile" onclick="lwPickFile('${x.id}')" style="padding:2px 10px;font-size:10px;color:var(--ink);border-color:var(--border);"><i class="ti ti-paperclip"></i> Add file</button>`:""}</div>
+      </div>
+      <div style="text-align:right;display:flex;flex-direction:column;gap:3px;align-items:flex-end;">
+        ${x.date?`<div style="font-size:12px;font-weight:700;color:var(--ink);">${critNiceDate(x.date)}</div>`:""}
+        ${critChip(x.date||"",x.done)}
+        ${can?`<input type="date" value="${escapeHtml(x.date||"")}" onchange="lwSetDate('${x.id}',this.value)" aria-label="Date for ${escapeHtml(x.label)}" style="width:auto;padding:3px 6px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:11px;background:var(--card);color:var(--text);">`:""}
+      </div>
+      ${can?`<div style="display:flex;gap:8px;padding-top:2px;">${iconBtn("pencil","Edit",`lwEdit('${x.id}')`)}${iconBtn("trash","Delete",`lwDelete('${x.id}')`)}</div>`:""}
+    </div>`;
+  }).join("");
+  const adder = can ? (lwEditing==="new" ? lwEditorHtml({}) : `<div style="padding-top:10px;"><button type="button" id="lwAdd" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="lwEdit('new')"><i class="ti ti-plus"></i> Add item</button></div>`) : "";
+  el.innerHTML = `<div id="lwBox" style="background:var(--card2);border:1px solid var(--border);border-left:4px solid ${accent};border-radius:8px;padding:14px 16px;margin:0 0 14px;">
+    <div id="lwHeader" role="button" tabindex="0" aria-expanded="${!collapsed}" onclick="lwToggleCollapse()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();lwToggleCollapse();}" style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;margin-bottom:${collapsed?0:6}px;">
+      <div style="font-size:11px;font-weight:700;color:${accent};letter-spacing:.08em;text-transform:uppercase;flex:1;"><i class="ti ti-hammer"></i> Landlord's work${collapsed?` <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:6px;">${summary}</span>`:""}</div>
+      <span style="font-size:11px;color:${accent};font-weight:600;white-space:nowrap;">${collapsed?"&#9660; Expand":"&#9650; Collapse"}</span>
+    </div>
+    ${collapsed?"":`<div id="lwBody">${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No landlord's work listed yet.${can?" Add items below, or use Read lease in Critical dates to pull them from the lease.":""}</div>`}${adder}</div>`}
+  </div>
+  <input type="file" id="lwFileInput" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" multiple style="display:none;">`;
+  const inp = document.getElementById("lwFileInput");
+  if(inp) inp.onchange = ev=>{ const f=[...ev.target.files]; if(f.length) lwAddFiles(f); };
 }
 
 function supPanelEl(){
@@ -4245,8 +4468,8 @@ function renderDashboard(){
   const CLOSED_STATUSES = ["Closed","Completed","Dead"];
 
   // ── Project-based metrics ─────────────────────────────────────
-  const activeProjects  = projects.filter(p=>!CLOSED_STATUSES.includes(p.status)).length;
-  const closedProjects  = projects.filter(p=>CLOSED_STATUSES.includes(p.status)).length;
+  const activeProjects  = projects.filter(p=>!isClosedProject(p)).length;
+  const closedProjects  = projects.filter(p=>isClosedProject(p)).length;
   const loiProjects     = projects.filter(p=>p.status==="LOI").length;
   const leaseProjects   = projects.filter(p=>p.status==="Lease agreement").length;
   const psaProjects     = projects.filter(p=>p.status==="PSA").length;
@@ -4277,8 +4500,8 @@ function renderDashboard(){
   });
 
   // ── Pipeline bar chart — now project-based ─────────────────────
-  const statuses = ["Inquiry","RFP","Escrow","Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other"];
-  const statusColors = ["#78909c","#00838f","#ef6c00","#9e9e9e","#4a90c4","#1565c0","#7b1fa2","#6a1b9a","#2e7d32","#43a047","#c62828","#e65100"];
+  const statuses = ["Inquiry","RFP","Escrow","Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other","Lease executed","Delivered"];
+  const statusColors = ["#78909c","#00838f","#ef6c00","#9e9e9e","#4a90c4","#1565c0","#7b1fa2","#6a1b9a","#2e7d32","#43a047","#c62828","#e65100","#00897b","#66bb6a"];
   const counts = statuses.map(s=>projects.filter(p=>p.status===s).length);
   const allTasks = [...tasks, ...archive];
 
@@ -4406,9 +4629,9 @@ function renderDashboard(){
   // ── Active projects ────────────────────────────────────────────
   const projDiv = document.getElementById("dashProjects");
   const CLOSED_STATUSES_DASH = ["Closed","Completed","Dead"];
-  const activeProjs = projects.filter(p=>!CLOSED_STATUSES_DASH.includes(p.status));
+  const activeProjs = projects.filter(p=>!isClosedProject(p));
   const typeColor = t => t==="Lease"?"#1565c0":t==="Purchase"?"#2e7d32":t==="Sale"?"#b8924f":t==="Renewal"?"#00838f":t==="Construction"?"#6d4c41":"#888";
-  const statusColors2 = {"Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#43a047","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
+  const statusColors2 = {"Lease executed":"#00897b","Delivered":"#2e7d32","Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#43a047","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
 
   if(!activeProjs.length){
     projDiv.innerHTML = '<p style="color:var(--muted);font-size:12px;">'+(dashType==="all"?"No active projects yet.":"No active "+DEAL_GROUPS[dashType].label.toLowerCase()+" right now.")+'</p>';
