@@ -140,6 +140,7 @@ async function deleteProjectFiles(projectId) {
 }
 
 // ── DB init ────────────────────────────────────────────────────
+const SHARED_STATUSES = ["Escrow", "Lease executed"];   // statuses at which a project is shared with the Lease Admin
 async function initDB() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
@@ -239,6 +240,8 @@ async function initDB() {
     ALTER TABLE tasks     ADD COLUMN IF NOT EXISTS assigned   BOOLEAN DEFAULT FALSE;
     ALTER TABLE tasks     ADD COLUMN IF NOT EXISTS completed_by_name TEXT DEFAULT '';
     ALTER TABLE tasks     ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP;
+    -- Task status is now just Not started / Started: any open task still carrying an older status becomes Started.
+    UPDATE tasks SET status='Started' WHERE done=FALSE AND status NOT IN ('Not started','Started');
     ALTER TABLE archive   ADD COLUMN IF NOT EXISTS project_id TEXT;
     ALTER TABLE archive   ADD COLUMN IF NOT EXISTS created_by_name TEXT DEFAULT '';
     ALTER TABLE archive   ADD COLUMN IF NOT EXISTS completed_by_name TEXT DEFAULT '';
@@ -343,7 +346,7 @@ const canEditProject  = (u, p) => canWriteProject(u, p) || u.role === "superviso
 // Same as canReadProject, plus the Lease Admin rule (needs a look at the tasks table, so it is async).
 async function canReadProjectDb(u, p) {
   if (u.role !== "admin") return canReadProject(u, p);
-  if (p.status === "Escrow") return true;        // every project in escrow is shared with the Lease Admin
+  if (SHARED_STATUSES.includes(p.status)) return true;        // every project in escrow or with an executed lease is shared with the Lease Admin
   const r = await pool.query("SELECT 1 FROM tasks WHERE owner_id=$1 AND project_id=$2 AND assigned=TRUE LIMIT 1", [u.id, p.id]);
   return r.rows.length > 0;
 }
@@ -630,7 +633,7 @@ app.get("/api/state", requireAuth, async (req, res) => {
     let projRows;
     if (isAdminBoard) {
       const pr = await pool.query(
-        "SELECT * FROM projects WHERE status='Escrow' OR id IN (SELECT project_id FROM tasks WHERE owner_id=$1 AND assigned=TRUE AND done=FALSE AND project_id IS NOT NULL) ORDER BY name ASC", [target.id]);
+        "SELECT * FROM projects WHERE status IN ('Escrow','Lease executed') OR id IN (SELECT project_id FROM tasks WHERE owner_id=$1 AND assigned=TRUE AND done=FALSE AND project_id IS NOT NULL) ORDER BY name ASC", [target.id]);
       // (A supervisor reviewing her board still sees everything; only she is kept out of the supervisor layer.)
       projRows = req.user.role === "admin" ? pr.rows.map(p => ({ ...p, supervisor_notes: "[]", sup_flag_at: null, sup_flag_text: null })) : pr.rows;
     } else {
@@ -1011,7 +1014,7 @@ function validDay(s) {
 }
 // Who may change a project's critical dates: its agent, the Owner, supervisors, and the Lease Admin while it is in Escrow.
 function canEditCritical(user, p) {
-  return canWriteProject(user, p) || user.role === "supervisor" || (user.role === "admin" && p.status === "Escrow");
+  return canWriteProject(user, p) || user.role === "supervisor" || (user.role === "admin" && SHARED_STATUSES.includes(p.status));
 }
 function cleanCriticalDates(raw) {
   if (!Array.isArray(raw) || raw.length > 80) return null;
