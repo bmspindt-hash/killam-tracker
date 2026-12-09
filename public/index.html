@@ -1599,6 +1599,20 @@ async function markProjectOpened(p){
   }
 }
 
+// The status on the project page is a dropdown for whoever may change it, so a new status (and the panels and fields
+// that come with it, like Critical dates at Escrow) shows up straight away without opening the edit form.
+function canChangeStatusInline(){ return !reviewing && !isAdminRole(); }
+function statusOptionsFor(p){ const l = statusListFor(p.type).slice(); if(p.status && !l.includes(p.status)) l.push(p.status); return l; }
+async function detailChangeStatus(v){
+  const p = (state.projects||[]).find(x=>x.id===currentProjectId); if(!p || v===p.status) return;
+  try{
+    const r = await apiFetch("/api/projects/"+p.id+"/status","PATCH",{status:v});
+    if(r && r.error) throw new Error(r.error);
+    p.status = v; if(r && r.notes) p.notes = r.notes;
+    toast("Status: "+v,"#2e7d32");
+  }catch(e){ toast("Save failed: "+e.message,"#c0392b"); }
+  openProjectDetail(p.id);
+}
 function openProjectDetail(projectId){
   currentProjectId = projectId;
   const p = (state.projects||[]).find(x=>x.id===projectId);
@@ -1619,7 +1633,9 @@ function openProjectDetail(projectId){
   const meta = document.getElementById("detailProjectMeta");
   meta.innerHTML = [
     p.type    && `<span style="font-size:11px;font-weight:700;color:${typeColor(p.type)};background:rgba(255,255,255,.15);padding:3px 10px;border-radius:999px;">${p.type}</span>`,
-    p.status  && `<span style="font-size:11px;font-weight:600;color:#fff;background:rgba(255,255,255,.15);padding:3px 10px;border-radius:999px;">${p.status}</span>`,
+    p.status  && (canChangeStatusInline()
+      ? `<select id="detailStatusSel" onchange="detailChangeStatus(this.value)" title="Change status" style="font-size:11px;font-weight:600;color:#fff;background:rgba(255,255,255,.15);padding:3px 8px;border:none;border-radius:999px;font-family:inherit;width:auto;cursor:pointer;">${statusOptionsFor(p).map(s=>`<option value="${escapeHtml(s)}" style="color:#111;" ${s===p.status?"selected":""}>${escapeHtml(s)}</option>`).join("")}</select>`
+      : `<span style="font-size:11px;font-weight:600;color:#fff;background:rgba(255,255,255,.15);padding:3px 10px;border-radius:999px;">${escapeHtml(p.status)}</span>`),
     p.prospect&& `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-user"></i> ${p.prospect}</span>`,
     p.sf      && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-ruler"></i> ${p.sf} SF</span>`,
     p.price_per_sf && `<span style="font-size:11px;color:#cfd6dd;">$${p.price_per_sf}/SF</span>`,
@@ -2040,8 +2056,14 @@ document.getElementById("detailNoteSave").onclick = async()=>{
 };
 document.getElementById("btnDetailEditProject").onclick = ()=>{
   const p=(state.projects||[]).find(x=>x.id===currentProjectId);
-  if(p){ showProjectForm(p); showProjects(); }
+  if(p){ showProjectForm(p); formReturnTo = p.id; showProjects(); }
 };
+// Opened from a project page? Save and Cancel go back there, not to the board.
+let formReturnTo = null;
+function leaveProjectForm(){
+  const id = formReturnTo; formReturnTo = null;
+  if(id && (state.projects||[]).some(x=>x.id===id)) openProjectDetail(id); else showProjectBoard();
+}
 document.getElementById("btnDetailAddTask").onclick = async()=>{
   const p=(state.projects||[]).find(x=>x.id===currentProjectId);
   const title = p ? p.name+" — "+p.address : "";
@@ -2599,6 +2621,7 @@ function deleteFormNote(idx){
 let currentFormNotes = []; // working copy of notes in the form
 
 function showProjectForm(project){
+  formReturnTo = null;                        // (the project page sets it again right after opening the form)
   pendingLeadId = null;                       // (createProjectFromLead sets it again right after opening the form)
   discardFormUploads();                       // clean up files from an earlier, unsaved form session
   editingProjectId = project ? project.id : null;
@@ -2654,6 +2677,7 @@ document.getElementById("pfAddNote").onclick = async ()=>{
 };
 
 function editProject(id){
+  formReturnTo = null;
   const p = (state.projects||[]).find(x=>x.id===id);
   if(p) showProjectForm(p);
 }
@@ -2666,7 +2690,7 @@ async function deleteProject(id){
   toast("Project deleted","#888");
 }
 
-document.getElementById("btnAddProject").onclick = () => showProjectForm(null);
+document.getElementById("btnAddProject").onclick = () => { formReturnTo = null; showProjectForm(null); };
 document.getElementById("pfType").addEventListener("change", ()=>{ const sel=document.getElementById("pfStatus"); fillStatusOptions(document.getElementById("pfType").value, sel.value); updateLeaseFields(); });
 document.getElementById("pfStatus").addEventListener("change", updateLeaseFields);
 document.getElementById("pfCancel").onclick = () => {
@@ -2674,7 +2698,7 @@ document.getElementById("pfCancel").onclick = () => {
   discardFormUploads();     // throw away any files uploaded in this session but never saved
   document.getElementById("projectForm").style.display = "none";
   editingProjectId = null;
-  showProjectBoard();
+  leaveProjectForm();
 };
 
 document.getElementById("pfPickContact").onclick = ()=>openContactPicker(val=>{
@@ -2743,7 +2767,7 @@ document.getElementById("pfSave").onclick = async () => {
   editingProjectId = null;
   saveBtn.disabled = false;
   saveBtn.textContent = "Save project";
-  showProjectBoard();
+  leaveProjectForm();
 };
 
 document.getElementById("btnProjects").onclick = showProjectBoard;
