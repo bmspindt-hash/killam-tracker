@@ -3621,6 +3621,7 @@ function renderCriticalPanel(p){
   if(crProjId !== p.id){ crProjId = p.id; crEditing = null; crReview = null; crReading = false; }
   if(!critVisible(p)){ el.style.display="none"; el.innerHTML=""; return; }
   el.style.display = "block";
+  crPanelProject = p;
   const list = critList(p), eff = resolveCritical(list), by = {}; list.forEach(x=>by[x.id]=x);
   const can = canEditCrit(p), accent = "#ef6c00";
   const sorted = list.slice().sort((a,b)=>{
@@ -3664,8 +3665,114 @@ function renderCriticalPanel(p){
       <div style="font-size:11px;font-weight:700;color:${accent};letter-spacing:.08em;text-transform:uppercase;flex:1;"><i class="ti ti-calendar-event"></i> Critical dates${collapsed?` <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:6px;">${summary}</span>`:""}</div>
       <span style="font-size:11px;color:${accent};font-weight:600;white-space:nowrap;">${collapsed?"&#9660; Expand":"&#9650; Collapse"}</span>
     </div>
-    ${collapsed?"":`<div id="crBody">${crReview&&can?crReviewHtml():""}${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?` Add one below, or use ${dealGroupOf(p)==="lease"?"Read lease":"Read PSA"} or Read date list to pull them from a document.`:""}</div>`}${adder}</div>`}
+    ${collapsed?"":`<div id="crBody">${crReview&&can?crReviewHtml():""}${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?` Add one below, or use ${dealGroupOf(p)==="lease"?"Read lease":"Read PSA"} or Read date list to pull them from a document.`:""}</div>`}${adder}${list.length?`<div style="padding-top:${can?6:10}px;"><button type="button" id="crPdfBtn" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crDownloadPdf()"><i class="ti ti-file-download"></i> Download PDF</button></div>`:""}</div>`}
   </div>`;
+}
+
+// ── Critical dates as a PDF ────────────────────────────────────
+// Built here in the browser (plain text, standard Helvetica) so nothing is sent anywhere and no library is needed.
+let crPanelProject = null;
+const PDF_W = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+function pdfEnc(s){
+  const M = {"\u2014":"\x97","\u2013":"\x96","\u2018":"\x91","\u2019":"\x92","\u201c":"\x93","\u201d":"\x94","\u2022":"\x95","\u2026":"\x85","\u2192":"->"};
+  return String(s==null?"":s).replace(/[\u0080-\uffff]/g, ch=>M[ch] || ("\x85\x91\x92\x93\x94\x95\x96\x97".includes(ch) ? ch : "") || (ch.charCodeAt(0)>=160 && ch.charCodeAt(0)<=255 ? ch : "?")).replace(/[\r\t]+/g," ");
+}
+function pdfWidth(s,size,bold){
+  let w = 0; for(const ch of s){ const k=ch.charCodeAt(0); w += (k>=32&&k<=126) ? PDF_W[k-32] : 556; }
+  return w*size/1000*(bold?1.07:1);
+}
+function pdfWrap(text,size,maxW,bold){
+  const out = [];
+  pdfEnc(text).split("\n").forEach(par=>{
+    let line = "";
+    par.split(" ").forEach(word=>{
+      while(pdfWidth(word,size,bold) > maxW){            // a word wider than the column is broken
+        let n = word.length; while(n>1 && pdfWidth(word.slice(0,n),size,bold) > maxW) n--;
+        if(line){ out.push(line); line=""; }
+        out.push(word.slice(0,n)); word = word.slice(n);
+      }
+      const t = line ? line+" "+word : word;
+      if(line && pdfWidth(t,size,bold) > maxW){ out.push(line); line = word; } else line = t;
+    });
+    out.push(line);
+  });
+  return out;
+}
+function critRulePlain(x,by){ const d=document.createElement("div"); d.innerHTML=critRule(x,by); return d.textContent; }
+function critPdfBytes(p){
+  const list = critList(p), eff = resolveCritical(list), by = {}; list.forEach(x=>by[x.id]=x);
+  const items = list.slice().sort((a,b)=>{ const da=eff[a.id], db=eff[b.id]; if(!da&&!db) return 0; if(!da) return 1; if(!db) return -1; return da<db?-1:da>db?1:0; });
+  const PW=612, PH=792, M=54, TOP=PH-M, BOTTOM=M+22, XD=M, XI=M+118, XS=M+400, WI=XS-XI-12, WS=PW-M-XS;
+  const pages = []; let ops, y;
+  const esc = s=>pdfEnc(s).replace(/[\\()]/g,"\\$&");
+  const text = (x,yy,s,size,bold,gray)=>ops.push(`BT /F${bold?2:1} ${size} Tf ${gray} g ${x.toFixed(1)} ${yy.toFixed(1)} Td (${esc(s)}) Tj ET`);
+  const rule = (yy,gray)=>ops.push(`${gray} g ${M} ${yy.toFixed(1)} ${PW-2*M} 0.6 re f`);
+  const head = ()=>{
+    text(XD,y-9,"DATE",7.5,true,0.45); text(XI,y-9,"ITEM",7.5,true,0.45); text(XS,y-9,"STATUS",7.5,true,0.45);
+    y -= 16; rule(y,0.2); y -= 4;
+  };
+  const newPage = first=>{
+    ops = []; pages.push(ops); y = TOP;
+    if(first){
+      text(M,y-16,"Critical dates",18,true,0.1); y -= 24;
+      pdfWrap(p.name||"Project",12,PW-2*M,true).forEach(l=>{ text(M,y-12,l,12,true,0.1); y -= 15; });
+      const meta = [p.type, p.status, p.address].filter(Boolean).join("  |  ");
+      if(meta) pdfWrap(meta,9,PW-2*M,false).forEach(l=>{ text(M,y-9,l,9,false,0.4); y -= 12; });
+      text(M,y-9,"Prepared "+critNiceDate(todayStr()),9,false,0.4); y -= 20;
+    }
+    head();
+  };
+  newPage(true);
+  if(!items.length){ text(XD,y-12,"No critical dates on this project yet.",10,false,0.3); y -= 16; }
+  items.forEach(x=>{
+    const d = eff[x.id], d0 = d ? dDiff(d,todayStr()) : null;
+    const status = x.done ? "Done" : d==null ? "No date yet" : d0<0 ? `${-d0} day${d0===-1?"":"s"} overdue` : d0===0 ? "Today" : `in ${d0} day${d0===1?"":"s"}`;
+    const label = pdfWrap((x.done?"[done] ":"")+x.label,10,WI,true);
+    const basis = pdfWrap([critRulePlain(x,by), x.kind==="calc"&&x.detached?"date pinned by hand":"", x.source||""].filter(Boolean).join("  |  "),8,WI,false);
+    const note = x.note ? pdfWrap(x.note,8.5,WI,false) : [];
+    const dateLines = pdfWrap(d ? critNiceDate(d) : "Not set",10,XI-XD-10,true);
+    const h = Math.max(label.length*13 + basis.length*10.5 + note.length*11 + (note.length?3:0), dateLines.length*13) + 12;
+    if(y-h < BOTTOM) newPage(false);
+    let yy = y-4;
+    dateLines.forEach(l=>{ text(XD,yy-9,l,10,true,0.1); yy -= 13; });
+    yy = y-4;
+    label.forEach(l=>{ text(XI,yy-9,l,10,true,x.done?0.5:0.1); yy -= 13; });
+    basis.forEach(l=>{ text(XI,yy-8,l,8,false,0.4); yy -= 10.5; });
+    if(note.length){ yy -= 3; note.forEach(l=>{ text(XI,yy-8.5,l,8.5,false,0.25); yy -= 11; }); }
+    pdfWrap(status,9,WS,true).forEach((l,i)=>text(XS,y-4-9-i*11,l,9,true,x.done?0.3:(d0!=null&&d0<0?0.0:0.15)));
+    y -= h; rule(y+3,0.85);
+  });
+  pages.forEach((o,i)=>{
+    o.push(`BT /F1 8 Tf 0.5 g ${M} ${M-12} Td (${esc(p.name||"")}) Tj ET`);
+    const t = `Page ${i+1} of ${pages.length}`;
+    o.push(`BT /F1 8 Tf 0.5 g ${(PW-M-pdfWidth(t,8)).toFixed(1)} ${M-12} Td (${esc(t)}) Tj ET`);
+  });
+  // assemble: 1 catalog, 2 pages, 3 and 4 fonts, then a content stream and a page object per page
+  const objs = [];
+  objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+  objs[2] = `<< /Type /Pages /Kids [${pages.map((_,i)=>`${6+i*2} 0 R`).join(" ")}] /Count ${pages.length} >>`;
+  objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+  objs[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+  pages.forEach((o,i)=>{
+    const s = o.join("\n");
+    objs[5+i*2] = `<< /Length ${s.length} >>\nstream\n${s}\nendstream`;
+    objs[6+i*2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${5+i*2} 0 R >>`;
+  });
+  let out = "%PDF-1.4\n"; const offs = [];
+  for(let i=1;i<objs.length;i++){ offs[i]=out.length; out += `${i} 0 obj\n${objs[i]}\nendobj\n`; }
+  const xref = out.length;
+  out += `xref\n0 ${objs.length}\n0000000000 65535 f \n` + offs.slice(1).map(o=>String(o).padStart(10,"0")+" 00000 n \n").join("");
+  out += `trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  const bytes = new Uint8Array(out.length); for(let i=0;i<out.length;i++) bytes[i] = out.charCodeAt(i) & 255;
+  return bytes;
+}
+function crDownloadPdf(){
+  const p = crPanelProject; if(!p) return;
+  const url = URL.createObjectURL(new Blob([critPdfBytes(p)],{type:"application/pdf"}));
+  const a = document.createElement("a");
+  a.href = url; a.download = ("Critical dates - "+(p.name||"project")).replace(/[\\/:*?"<>|]+/g," ").trim()+".pdf";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
 }
 
 // ── Reminders ──────────────────────────────────────────────────
