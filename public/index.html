@@ -488,7 +488,7 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
         </div>
       </div>
       <div id="pfTvWrap" style="display:none;">
-        <label style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Transaction value</label>
+        <label id="pfTvLabel" style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:4px;">Transaction value</label>
         <input id="pfTv" type="text" inputmode="decimal" maxlength="20" placeholder="e.g. $450,000" style="width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;">
       </div>
       <div id="pfTermWrap" style="display:none;">
@@ -978,7 +978,10 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
 <input id="attachFileInput" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" multiple style="display:none;">
 
 <script>
-const STATUSES = ["Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other","Land Prep","Ground Up Build","Interior Finishout","Delivered"];
+// Task status is just Not started / Started (project statuses carry the deal stage). A task still holding an older status
+// keeps showing it until someone changes it.
+const TASK_STATUSES = ["Not started","Started"];
+const taskStatusOptions = t => (t.status && !TASK_STATUSES.includes(t.status)) ? TASK_STATUSES.concat([t.status]) : TASK_STATUSES;
 
 // ── API base URL — auto-detects local vs deployed ──────────────
 const API = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
@@ -1186,7 +1189,7 @@ function render(){
     // Status
     const tdS = document.createElement("td");
     const sel = document.createElement("select");
-    STATUSES.forEach(s=>{ const o=document.createElement("option"); o.value=s; o.textContent=s; if(t.status===s) o.selected=true; sel.appendChild(o); });
+    taskStatusOptions(t).forEach(s=>{ const o=document.createElement("option"); o.value=s; o.textContent=s; if(t.status===s) o.selected=true; sel.appendChild(o); });
     sel.onchange = async()=>{ t.status=sel.value; await saveTask(t); };
     sel.dataset.keep = "1";
     tdS.appendChild(sel); tr.appendChild(tdS);
@@ -1261,7 +1264,7 @@ function render(){
 // moment its last task is ticked (the server applies the same rule when the page is next loaded).
 function pruneAdminProjects(){
   if(!isAdminRole()) return;
-  state.projects = (state.projects||[]).filter(p=>p.status==="Escrow" || (state.tasks||[]).some(t=>t.assigned && !t.done && t.projectId===p.id));
+  state.projects = (state.projects||[]).filter(p=>ADMIN_SHARED.includes(p.status) || (state.tasks||[]).some(t=>t.assigned && !t.done && t.projectId===p.id));
 }
 
 // A task handed to the Lease Admin: she changes status, notes and the done tick; the wording, project, due date
@@ -1502,7 +1505,7 @@ function renderProjectBoard(){
   const empty = document.getElementById("projectBoardEmpty");
   grid.innerHTML = "";
   empty.style.display = openProjects.length ? "none" : "block";
-  empty.textContent = isAdminRole() ? "No projects need you right now. Projects in Escrow, and any project someone assigns you a task on, appear here." : "No active projects. Click New project to get started.";
+  empty.textContent = isAdminRole() ? "No projects need you right now. Projects in Escrow or at Lease executed, and any project someone assigns you a task on, appear here." : "No active projects. Click New project to get started.";
   document.getElementById("activeProjectCount").textContent = openProjects.length+" project"+(openProjects.length!==1?"s":"");
   fillGrouped(grid, openProjects, buildCard, !filter);
 
@@ -1641,7 +1644,7 @@ function openProjectDetail(projectId){
     p.price_per_sf && `<span style="font-size:11px;color:#cfd6dd;">$${p.price_per_sf}/SF</span>`,
     p.nnn && `<span style="font-size:11px;color:#cfd6dd;">NNN ${escapeHtml(money(p.nnn))}</span>`,
     p.ti && `<span style="font-size:11px;color:#cfd6dd;">TI ${escapeHtml(money(p.ti))}</span>`,
-    p.transaction_value && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-cash"></i> ${escapeHtml(money(p.transaction_value))}</span>`,
+    p.transaction_value && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-cash"></i> ${p.type==="Sale"?"Sales price ":p.type==="Purchase"?"Purchase price ":""}${escapeHtml(money(p.transaction_value))}</span>`,
     p.lease_term && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-calendar-time"></i> ${escapeHtml(p.lease_term)}</span>`,
     p.rent_escalations && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-trending-up"></i> ${escapeHtml(p.rent_escalations)}</span>`,
   ].filter(Boolean).join("");
@@ -1959,7 +1962,7 @@ function renderDetailTasks(p){
 
     // Status
     const sel = document.createElement("select");
-    STATUSES.forEach(s=>{ const o=document.createElement("option"); o.value=s; o.textContent=s; if(t.status===s) o.selected=true; sel.appendChild(o); });
+    taskStatusOptions(t).forEach(s=>{ const o=document.createElement("option"); o.value=s; o.textContent=s; if(t.status===s) o.selected=true; sel.appendChild(o); });
     sel.onchange = async()=>{ t.status=sel.value; await saveTask(t); };
     sel.dataset.keep = "1";
     tr.appendChild(mkTd(sel));
@@ -3344,6 +3347,7 @@ let supEditing = null;   // {kind:"note"|"task", id}
 
 // ── Sales statuses ─────────────────────────────────────────────
 // Sales and purchases move through their own steps; every other deal keeps the general list.
+const ADMIN_SHARED = ["Escrow","Lease executed"];
 const SALE_STATUSES  = ["Inquiry","LOI","RFP","PSA","Escrow","Closed","Dead"];
 const OTHER_STATUSES = ["Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other","Land Prep","Ground Up Build","Interior Finishout","Delivered"];
 const LEASE_STATUSES = ["Inquiry","LOI","Lease agreement","Lease executed","Delivered","Dead"];
@@ -3422,7 +3426,7 @@ function critDescendants(list, id){
 }
 function canEditCrit(p){
   if(!state.me) return false;
-  if(isAdminRole()) return p.status==="Escrow";          // the Lease Admin works the dates of projects in escrow
+  if(isAdminRole()) return ADMIN_SHARED.includes(p.status);          // the Lease Admin works the dates of projects in escrow or with an executed lease
   return myRole()==="owner" || myRole()==="supervisor" || p.owner_id===state.me.id;
 }
 
@@ -3727,10 +3731,14 @@ function updateLeaseFields(){
   const status = document.getElementById("pfStatus").value;
   const has = ["pfTv","pfTerm","pfEsc"].some(i=>document.getElementById(i).value.trim());
   const loi = lease && (LOI_REACHED.includes(status) || has);
+  const type = document.getElementById("pfType").value, sale = type==="Sale" || type==="Purchase";
   const show = (id,on)=>document.getElementById(id).style.display = on ? "block" : "none";
   show("pfNnnWrap", lease); show("pfTiWrap", lease);
   document.getElementById("pfPriceRow").style.gridTemplateColumns = lease ? "1fr 1fr 1fr" : "1fr";
-  show("pfTvWrap", loi); show("pfTermWrap", loi); show("pfEscWrap", loi);
+  // The same field serves both: a lease's transaction value (from LOI) and a sale's total price (always).
+  document.getElementById("pfTvLabel").textContent = type==="Sale" ? "Total sales price" : type==="Purchase" ? "Total purchase price" : "Transaction value";
+  document.getElementById("pfTv").placeholder = sale ? "e.g. $1,250,000" : "e.g. $450,000";
+  show("pfTvWrap", loi || sale); show("pfTermWrap", loi); show("pfEscWrap", loi);
 }
 
 // ── Landlord's work (leases at Lease executed) ─────────────────
