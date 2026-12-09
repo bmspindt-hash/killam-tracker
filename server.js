@@ -336,6 +336,9 @@ const requireRole = (...roles) => (req, res, next) =>
 //   A Lease Admin owns nothing: she can read only a project she has been given a task on (see canReadProjectDb).
 const canReadProject  = (u, p) => u.role === "owner" || u.role === "supervisor" || p.owner_id === u.id;
 const canWriteProject = (u, p) => u.role === "owner" || p.owner_id === u.id;
+// Supervisors may also use Edit project on anyone's project. The code doesn't hold them back; the change is written
+// into the project's journal instead (see recordSupervisorEdit), so the agent can see who changed what.
+const canEditProject  = (u, p) => canWriteProject(u, p) || u.role === "supervisor";
 
 // Same as canReadProject, plus the Lease Admin rule (needs a look at the tasks table, so it is async).
 async function canReadProjectDb(u, p) {
@@ -357,6 +360,7 @@ const projectAccess = (mode) => async (req, res, next) => {
     const p = await getProjectOwner(req.params.id);
     if (!p || !(await canReadProjectDb(req.user, p))) return res.status(404).json({ error: "Project not found" });
     if (mode === "write" && !canWriteProject(req.user, p)) return res.status(403).json({ error: "You don't have permission to change this project" });
+    if (mode === "edit" && !canEditProject(req.user, p)) return res.status(403).json({ error: "You don't have permission to change this project" });
     req.project = p;
     next();
   } catch(e) { console.error(e); res.status(500).json({ error: "Server error" }); }
@@ -903,7 +907,30 @@ app.post("/api/projects", requireAuth, requireRole("owner", "supervisor", "agent
   }
 });
 
-app.put("/api/projects/:id", requireAuth, projectAccess("write"), async (req, res) => {
+// ── Supervisor edits are recorded for the agent ───────────────────
+const EDIT_FIELDS = [["name","Name"],["address","Address"],["prospect","Prospect"],["type","Type"],["status","Status"],["priority","Priority"],
+  ["sf","Square footage"],["price_per_sf","Price per SF"],["nnn","NNN"],["ti","TI"],["transaction_value","Transaction value"],
+  ["lease_term","Lease term"],["rent_escalations","Rental escalations"]];
+const shortVal = (v) => { v = String(v == null ? "" : v).replace(/\s+/g, " ").trim(); return v ? (v.length > 60 ? v.slice(0, 57) + "…" : v) : "(blank)"; };
+const sameJson = (a, b) => { try { return JSON.stringify(JSON.parse(a || "[]")) === JSON.stringify(JSON.parse(b || "[]")); } catch (e) { return String(a) === String(b); } };
+// True when the editor is a supervisor working on a project that belongs to someone else.
+// A status change by anyone else (the agent, the Owner) becomes a journal line, so nobody has to type it twice.
+async function recordStatusChange(user, projectId, from, to) {
+  if ((from || "") === (to || "")) return null;
+  const who = displayName(user);
+  const text = from ? `${who} changed the status from ${shortVal(from)} to ${shortVal(to)}` : `${who} set the status to ${shortVal(to)}`;
+  return mutateJournal(projectId, list => { list.unshift({ date: new Date().toISOString(), text, system: true, kind: "status", by: who }); });
+}
+const isSupervisorOnOthers = (u, p) => u.role === "supervisor" && p.owner_id !== u.id;
+async function recordSupervisorEdit(user, projectId, changes) {
+  if (!changes.length) return null;
+  const who = user.name || user.username;
+  return mutateJournal(projectId, list => {
+    list.unshift({ date: new Date().toISOString(), text: `${who} (Supervisor) edited this project: ${changes.join("; ")}`, system: true, kind: "edit", by: who });
+  });
+}
+
+app.put("/api/projects/:id", requireAuth, projectAccess("edit"), async (req, res) => {
   const { name, address, prospect, type, sf, price_per_sf, status, notes, contacts, priority, files } = req.body;
   const lf = leaseFields(req.body);     // the lease fields are optional too: left out = keep what is stored
   // `files` is optional. Many parts of the app save a project without knowing about files
@@ -914,24 +941,64 @@ app.put("/api/projects/:id", requireAuth, projectAccess("write"), async (req, re
     if (filesJson === null) return res.status(400).json({ error: "Invalid files list" });
   }
   try {
+    const track = isSupervisorOnOthers(req.user, req.project);
+    let before = null, notesOut = notes || "";
+    const oldStatus = track ? null : (await pool.query("SELECT status FROM projects WHERE id=$1", [req.params.id])).rows[0]?.status;
+    if (track) {
+      before = (await pool.query("SELECT * FROM projects WHERE id=$1", [req.params.id])).rows[0];
+      // Journal lines a supervisor adds in the form are signed with their name.
+      try {
+        const oldN = JSON.parse(before.notes || "[]"), seen = new Set((Array.isArray(oldN) ? oldN : []).map(e => e && e.date + "|" + e.text));
+        const newN = JSON.parse(notesOut || "[]");
+        if (Array.isArray(newN)) { newN.forEach(e => { if (e && !seen.has(e.date + "|" + e.text) && !e.by) e.by = req.user.name || req.user.username; }); notesOut = JSON.stringify(newN); }
+      } catch (e) {}
+    }
     await pool.query(
       "UPDATE projects SET name=$1,address=$2,prospect=$3,type=$4,sf=$5,price_per_sf=$6,status=$7,notes=$8,contacts=$9,priority=$10,files=COALESCE($11,files),nnn=COALESCE($13,nnn),ti=COALESCE($14,ti),transaction_value=COALESCE($15,transaction_value),lease_term=COALESCE($16,lease_term),rent_escalations=COALESCE($17,rent_escalations) WHERE id=$12",
-      [name||"", address||"", prospect||"", type||"", sf||"", price_per_sf||"", status||"", notes||"", contacts||"[]", priority||"", filesJson, req.params.id, lf.nnn, lf.ti, lf.transaction_value, lf.lease_term, lf.rent_escalations]
+      [name||"", address||"", prospect||"", type||"", sf||"", price_per_sf||"", status||"", notesOut, contacts||"[]", priority||"", filesJson, req.params.id, lf.nnn, lf.ti, lf.transaction_value, lf.lease_term, lf.rent_escalations]
     );
-    res.json({ ok: true });
+    if (track) {
+      const after = (await pool.query("SELECT * FROM projects WHERE id=$1", [req.params.id])).rows[0];
+      const changes = [];
+      EDIT_FIELDS.forEach(([k, label]) => { if ((before[k] || "") !== (after[k] || "")) changes.push(`${label}: ${shortVal(before[k])} → ${shortVal(after[k])}`); });
+      if (!sameJson(before.contacts, after.contacts)) changes.push("Project contacts changed");
+      if (!sameJson(before.files, after.files)) changes.push("Project files changed");
+      try {
+        const o = JSON.parse(before.notes || "[]"), n = JSON.parse(after.notes || "[]");
+        const k = e => e && e.date + "|" + e.text, ok = new Set(o.map(k)), nk = new Set(n.map(k));
+        const added = n.filter(e => !ok.has(k(e))).length, removed = o.filter(e => !nk.has(k(e))).length;
+        if (added) changes.push(`added ${added} journal note${added === 1 ? "" : "s"}`);
+        if (removed) changes.push(`removed ${removed} journal note${removed === 1 ? "" : "s"}`);
+      } catch (e) {}
+      let list = null;
+      try { list = await recordSupervisorEdit(req.user, req.params.id, changes); } catch (e) { console.error("journal log failed:", e.message); }
+      return res.json({ ok: true, notes: list ? JSON.stringify(list) : undefined });
+    }
+    let list = null;
+    try { list = await recordStatusChange(req.user, req.params.id, oldStatus, status || ""); } catch (e) { console.error("journal log failed:", e.message); }
+    res.json({ ok: true, notes: list ? JSON.stringify(list) : undefined });
   } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
 });
 
-app.patch("/api/projects/:id/priority", requireAuth, projectAccess("write"), async (req, res) => {
+app.patch("/api/projects/:id/priority", requireAuth, projectAccess("edit"), async (req, res) => {
   const { priority } = req.body;
+  const old = isSupervisorOnOthers(req.user, req.project) ? (await pool.query("SELECT priority FROM projects WHERE id=$1", [req.params.id])).rows[0] : null;
   await pool.query("UPDATE projects SET priority=$1 WHERE id=$2", [priority||"", req.params.id]);
+  if (old && (old.priority || "") !== (priority || "")) await recordSupervisorEdit(req.user, req.params.id, [`Priority: ${shortVal(old.priority)} → ${shortVal(priority)}`]).catch(e => console.error("journal log failed:", e.message));
   res.json({ ok: true });
 });
 
-app.patch("/api/projects/:id/status", requireAuth, projectAccess("write"), async (req, res) => {
+app.patch("/api/projects/:id/status", requireAuth, projectAccess("edit"), async (req, res) => {
   const { status } = req.body;
+  const old = (await pool.query("SELECT status FROM projects WHERE id=$1", [req.params.id])).rows[0];
   await pool.query("UPDATE projects SET status=$1 WHERE id=$2", [status||"", req.params.id]);
-  res.json({ ok: true });
+  let list = null;
+  if (old) try {
+    list = isSupervisorOnOthers(req.user, req.project)
+      ? ((old.status || "") !== (status || "") ? await recordSupervisorEdit(req.user, req.params.id, [`Status: ${shortVal(old.status)} → ${shortVal(status)}`]) : null)
+      : await recordStatusChange(req.user, req.params.id, old.status, status || "");
+  } catch (e) { console.error("journal log failed:", e.message); }
+  res.json({ ok: true, notes: list ? JSON.stringify(list) : undefined });
 });
 
 // ── Critical dates (escrow) ───────────────────────────────────────
@@ -1221,12 +1288,13 @@ app.patch("/api/projects/:id/opened", requireAuth, projectAccess("read"), async 
 
 // Replace a project's file list (used by the project view, which changes files on their own,
 // without resending every other project field).
-app.patch("/api/projects/:id/files", requireAuth, projectAccess("write"), async (req, res) => {
+app.patch("/api/projects/:id/files", requireAuth, projectAccess("edit"), async (req, res) => {
   const filesJson = cleanProjectFiles(req.params.id, req.body.files);
   if (filesJson === null) return res.status(400).json({ error: "Invalid files list" });
   try {
     const r = await pool.query("UPDATE projects SET files=$1 WHERE id=$2 RETURNING id", [filesJson, req.params.id]);
     if (!r.rows.length) return res.status(404).json({ error: "Project not found" });
+    if (isSupervisorOnOthers(req.user, req.project)) await recordSupervisorEdit(req.user, req.params.id, ["Project files changed"]).catch(e => console.error("journal log failed:", e.message));
     res.json({ ok: true, files: filesJson });
   } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
 });
@@ -1544,7 +1612,7 @@ async function checkFileAccess(user, projectId, mode) {
   if (!(await canReadProjectDb(user, p))) return { ok: false, status: 404, error: "File not found" };
   if (mode === "work") return canEditCritical(user, p) ? { ok: true } : { ok: false, status: 403, error: "You don't have permission to change this project" };
   if (mode === "journal" && user.role === "admin") return { ok: true };
-  if ((mode === "write" || mode === "journal") && !canWriteProject(user, p)) return { ok: false, status: 403, error: "You don't have permission to change this project" };
+  if ((mode === "write" || mode === "journal") && !canEditProject(user, p)) return { ok: false, status: 403, error: "You don't have permission to change this project" };
   return { ok: true };
 }
 
