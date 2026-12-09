@@ -241,7 +241,7 @@ select{cursor:pointer;}
 
 /* ── Review mode: someone looking at another person's projects (read-only) ── */
 body.reviewing #btnThisWeek, body.reviewing #btnArchive, body.reviewing #btnExport, body.reviewing #btnContacts,
-body.reviewing #btnAddProjectBoard, body.reviewing #btnDetailAddNote, body.reviewing #btnDetailEditProject,
+body.reviewing #btnAddProjectBoard, body.reviewing #btnDetailAddNote,
 body.reviewing #btnDetailAddTask, body.reviewing #btnGenerateReport { display:none !important; }
 body.reviewing #projectBoardGrid select, body.reviewing #closedProjectsGrid select { pointer-events:none; }
 /* Lease Admin: no creating or editing projects; she may add journal notes and work her own tasks */
@@ -386,7 +386,7 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
   </div>
 
   <div id="reviewBanner" style="display:none;background:#6a1b9a;color:#fff;padding:10px 20px;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;">
-    <span><i class="ti ti-eye"></i> Reviewing <strong id="reviewName"></strong>&rsquo;s projects &middot; read-only</span>
+    <span><i class="ti ti-eye"></i> Reviewing <strong id="reviewName"></strong>&rsquo;s projects &middot; read-only. Edit project is open to you: any change is logged in the project journal under your name, so please suggest changes to the agent rather than making them.</span>
     <button id="btnExitReview" class="btn-ghost" style="padding:6px 14px;font-size:11px;"><i class="ti ti-arrow-left"></i> Back to team</button>
   </div>
   <div id="loadingMsg" class="view empty-msg">Loading tasks…</div>
@@ -1048,7 +1048,7 @@ const REVIEW_WRITES_OK = [
 ];
 
 async function apiFetch(path, method="GET", body){
-  if(reviewing && method!=="GET" && !REVIEW_WRITES_OK.some(re=>re.test(path))) throw new Error("Read-only while reviewing");
+  if(reviewing && method!=="GET" && !(method==="PUT" && /^\/api\/projects\/[A-Za-z0-9_-]+$/.test(path)) && !REVIEW_WRITES_OK.some(re=>re.test(path))) throw new Error("Read-only while reviewing");
   const opts = { method, headers:{"Content-Type":"application/json","Authorization":"Bearer "+getToken()} };
   if(body) opts.body = JSON.stringify(body);
   const res = await fetch(API+path, opts);
@@ -1721,7 +1721,7 @@ function renderDetailNotes(p, resetScroll){
         return `<div style="display:flex;gap:10px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.1);align-items:flex-start;">
           <div style="width:5px;height:5px;border-radius:50%;background:var(--gold);flex-shrink:0;margin-top:5px;"></div>
           <div style="flex:1;">
-            <div style="font-size:10px;font-weight:700;color:var(--gold);margin-bottom:2px;">${e.system?'<i class="ti ti-circle-check"></i> ':""}${formatNoteDate(e.date)}${e.by&&!e.system?" · "+escapeHtml(e.by):""}</div>
+            <div style="font-size:10px;font-weight:700;color:var(--gold);margin-bottom:2px;">${e.system?(e.kind==="edit"?'<i class="ti ti-pencil"></i> ':e.kind==="status"?'<i class="ti ti-flag"></i> ':'<i class="ti ti-circle-check"></i> '):""}${formatNoteDate(e.date)}${e.by&&!e.system?" · "+escapeHtml(e.by):""}</div>
             ${e.text ? `<div style="font-size:12px;color:#e0e0e0;line-height:1.5;white-space:pre-wrap;">${escapeHtml(e.text)}</div>` : ""}
             ${attachmentChipsHtml(e,i,"detail",!!reviewing||isAdminRole())}
           </div>
@@ -2550,7 +2550,7 @@ function renderNotesList(entries, containerId){
     <div style="display:flex;gap:10px;padding:8px 6px;border-bottom:1px solid var(--border);align-items:flex-start;">
       <div style="width:6px;height:6px;border-radius:50%;background:var(--gold);flex-shrink:0;margin-top:5px;"></div>
       <div style="flex:1;">
-        <div style="font-size:10px;font-weight:700;color:var(--gold);letter-spacing:.04em;margin-bottom:2px;">${e.system?'<i class="ti ti-circle-check"></i> ':""}${formatNoteDate(e.date)}${e.by&&!e.system?" · "+escapeHtml(e.by):""}</div>
+        <div style="font-size:10px;font-weight:700;color:var(--gold);letter-spacing:.04em;margin-bottom:2px;">${e.system?(e.kind==="edit"?'<i class="ti ti-pencil"></i> ':e.kind==="status"?'<i class="ti ti-flag"></i> ':'<i class="ti ti-circle-check"></i> '):""}${formatNoteDate(e.date)}${e.by&&!e.system?" · "+escapeHtml(e.by):""}</div>
         ${e.text ? `<div style="font-size:12px;color:var(--text);line-height:1.5;white-space:pre-wrap;">${escapeHtml(e.text)}</div>` : ""}
         ${attachmentChipsHtml(e,i,"form",false)}
       </div>
@@ -2719,6 +2719,7 @@ document.getElementById("pfSave").onclick = async () => {
       ? await apiFetch("/api/projects/"+id, "PUT",  {name,address,prospect,type,sf,price_per_sf,status,notes,contacts,priority,files,nnn,ti,transaction_value,lease_term,rent_escalations})
       : await apiFetch("/api/projects",     "POST", {id,name,address,prospect,type,sf,price_per_sf,status,notes,contacts,priority,files,nnn,ti,transaction_value,lease_term,rent_escalations,leadContactId: pendingLeadId||undefined});
     if(resp && resp.error) throw new Error(resp.error);
+    var savedNotes = resp && resp.notes;      // the server returns the journal when it added a line (a supervisor's edit)
   } catch(e){
     // Nothing was saved. Keep the form open (and the file bookkeeping intact) so the user can retry or cancel.
     toast("Save failed: "+e.message, "#c0392b");
@@ -2727,7 +2728,7 @@ document.getElementById("pfSave").onclick = async () => {
   }
   if(isEdit){
     const p = (state.projects||[]).find(x=>x.id===id);
-    if(p){ p.name=name; p.address=address; p.prospect=prospect; p.type=type; p.sf=sf; p.price_per_sf=price_per_sf; p.status=status; p.notes=notes; p.contacts=contacts; p.priority=priority; p.files=files; Object.assign(p,{nnn,ti,transaction_value,lease_term,rent_escalations}); }
+    if(p){ p.name=name; p.address=address; p.prospect=prospect; p.type=type; p.sf=sf; p.price_per_sf=price_per_sf; p.status=status; p.notes=savedNotes||notes; p.contacts=contacts; p.priority=priority; p.files=files; Object.assign(p,{nnn,ti,transaction_value,lease_term,rent_escalations}); }
     toast("Project updated","#2e7d32");
   } else {
     if(!state.projects) state.projects=[];
