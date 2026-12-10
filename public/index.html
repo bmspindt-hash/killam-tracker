@@ -3384,9 +3384,18 @@ function isBizDay(s){
 }
 function addBiz(s,n){ const step=n<0?-1:1; let left=Math.abs(n), cur=s; while(left>0){ cur=dAdd(cur,step); if(isBizDay(cur)) left--; } return cur; }
 function applyOffset(base,n,unit){ return unit==="business" ? addBiz(base,n) : dAdd(base,n); }
-function resolveCritical(list){
+// A deadline that lands on a weekend or holiday moves to the next business day, or back to the previous one when it is
+// counted "before" something. x.roll: auto (that rule) | next | prev | none. Dates a person pinned by hand never move.
+function critRollDir(x){
+  const r = x.roll || (x.kind==="calc" ? "auto" : "none");
+  if(r==="none" || (x.kind==="calc" && x.detached)) return "";
+  if(r==="auto") return x.kind==="calc" && x.offset<0 ? "prev" : "next";
+  return r;
+}
+function rollBiz(s,dir){ let cur=s, i=0; while(!isBizDay(cur) && i++<20) cur = dAdd(cur, dir==="prev"?-1:1); return cur; }
+function critSolve(list){
   const by = {}; list.forEach(x=>by[x.id]=x);
-  const memo = {}, busy = {};
+  const memo = {}, busy = {}, moved = {};
   const eff = id=>{
     if(id in memo) return memo[id];
     const x = by[id]; if(!x || busy[id]) return "";
@@ -3394,12 +3403,20 @@ function resolveCritical(list){
     let v = "";
     if(x.kind==="calc" && !x.detached){ const b=eff(x.base); v = b ? applyOffset(b,x.offset,x.unit) : ""; }
     else v = x.date || "";
+    const dir = v ? critRollDir(x) : "";
+    if(dir && !isBizDay(v)){
+      const to = rollBiz(v,dir), w = dParse(v).getUTCDay();
+      moved[id] = { from:v, why: (w===0||w===6) ? "weekend" : "holiday" };
+      v = to;
+    }
     busy[id] = false;
     return memo[id] = v;
   };
   const out = {}; list.forEach(x=>out[x.id]=eff(x.id));
-  return out;
+  return { eff:out, moved };
 }
+function resolveCritical(list){ return critSolve(list).eff; }
+function critMovedText(m){ return m ? `moved from ${critNiceDate(m.from)} (${m.why})` : ""; }
 function critList(p){ try{ const a=JSON.parse(p.critical_dates||"[]"); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
 function critRule(x, by){
   if(x.kind==="event") return x.date ? "Milestone" : "Milestone — date not set yet";
@@ -3428,6 +3445,68 @@ function canEditCrit(p){
   if(!state.me) return false;
   if(isAdminRole()) return ADMIN_SHARED.includes(p.status);          // the Lease Admin works the dates of projects in escrow or with an executed lease
   return myRole()==="owner" || myRole()==="supervisor" || p.owner_id===state.me.id;
+}
+
+// The three lists the dates are sorted into. x.group wins when set; otherwise it is worked out from the date.
+const CRIT_GROUPS = [
+  { key:"fixed", label:"Fixed calendar dates" },
+  { key:"event", label:"Event-triggered deadlines" },
+  { key:"post",  label:"Post-closing / survival periods" }
+];
+function critGroupOf(x, by){
+  const g = x.group;
+  if(g==="post" || g==="event") return g;
+  if(g==="fixed" && x.kind!=="calc") return "fixed";
+  if(x.kind==="fixed") return "fixed";
+  if(x.kind==="event") return "event";
+  if(/surviv|post-?\s?closing|warrant|indemn|hold-?back/i.test((x.label||"")+" "+(x.source||""))) return "post";
+  const b = by && by[x.base];
+  if(b && /\bclos(ing|e)\b/i.test(b.label) && !/outside|extend|extension|option/i.test(b.label) && x.offset>0) return "post";
+  return "event";
+}
+// Who is on the deal, shown above the dates. Stored on the project as JSON (deal_info).
+function dealInfoOf(p){ try{ const o=JSON.parse(p.deal_info||"{}"); return o&&typeof o==="object"?o:{}; }catch(e){ return {}; } }
+function dealInfoFields(p){
+  return dealGroupOf(p)==="lease"
+    ? [["landlord","Landlord"],["tenant","Tenant"],["property","Property"]]
+    : [["seller","Seller"],["buyer","Buyer"],["property","Property"],["title_company","Title company"]];
+}
+function dealInfoValues(p){
+  const info = dealInfoOf(p);
+  return dealInfoFields(p).map(([k,l])=>({ key:k, label:l, value: info[k] || (k==="property" ? (p.address||"") : "") }));
+}
+let crDealEditing = false;
+function crDealEdit(){ crDealEditing = true; crCollapsed = false; const p=currentProject(); if(p) renderCriticalPanel(p); }
+function crDealCancel(){ crDealEditing = false; const p=currentProject(); if(p) renderCriticalPanel(p); }
+async function crDealPersist(p, info){
+  try{
+    const r = await apiFetch("/api/projects/"+p.id+"/deal-info","PUT",{info});
+    if(!r || r.error || !r.ok){ toast("⚠ "+((r&&r.error)||"Save failed"),"#c0392b"); return false; }
+    p.deal_info = r.deal_info; return true;
+  }catch(e){ toast("⚠ "+(e.message||"Save failed"),"#c0392b"); return false; }
+}
+async function crDealSave(){
+  const p = currentProject(); if(!p) return;
+  const info = { ...dealInfoOf(p) };
+  dealInfoFields(p).forEach(([k])=>{ const el=document.getElementById("crdi_"+k); if(el) info[k] = el.value; });
+  if(await crDealPersist(p, info)){ crDealEditing = false; renderCriticalPanel(p); }
+}
+function dealInfoHtml(p, can){
+  const vals = dealInfoValues(p), lab = "font-size:9px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:2px;";
+  const inp = "width:100%;box-sizing:border-box;padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:12px;background:var(--card);color:var(--text);";
+  if(crDealEditing && can){
+    const info = dealInfoOf(p);
+    return `<div id="crDeal" style="padding:0 0 10px;margin-bottom:6px;border-bottom:1px solid var(--border);">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 14px;">
+        ${vals.map(v=>`<div><div style="${lab}">${v.label}</div><input id="crdi_${v.key}" maxlength="${v.key==="property"?200:120}" value="${escapeHtml(info[v.key]||"")}" placeholder="${v.key==="property"&&p.address?escapeHtml(p.address):""}" style="${inp}"></div>`).join("")}
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px;"><button type="button" id="crDealSave" class="btn-gold" style="padding:4px 14px;font-size:10px;" onclick="crDealSave()">Save</button><button type="button" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crDealCancel()">Cancel</button></div></div>`;
+  }
+  return `<div id="crDeal" style="padding:0 0 10px;margin-bottom:6px;border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:flex-start;">
+    <div style="flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 14px;">
+      ${vals.map(v=>`<div class="crDealItem" data-key="${v.key}"><div style="${lab}">${v.label}</div><div style="font-size:12px;font-weight:600;color:var(--text);overflow-wrap:anywhere;">${v.value?escapeHtml(v.value):'<span style="color:var(--muted);font-weight:400;">Not entered</span>'}</div></div>`).join("")}
+    </div>
+    ${can?`<i class="ti ti-pencil" id="crDealEditBtn" title="Edit parties and property" onclick="crDealEdit()" style="cursor:pointer;color:var(--muted);font-size:14px;"></i>`:""}</div>`;
 }
 
 let crEditing = null, crCollapsed = false, crProjId = null;
@@ -3477,7 +3556,7 @@ async function crReadPsa(input, mode){
     let j = {}; try{ j = await res.json(); }catch(e){}
     if(!res.ok || !j.ok){ toast("⚠ "+(j.error||"Could not read that file"),"#c0392b"); }
     else if(!j.dates.length && !(j.work||[]).length){ toast("No dates were found in that file","#b26a00"); }
-    else { const work = j.work||[]; crReview = { items:j.dates, work, summary:j.summary||"", fileName:j.fileName||file.name, mode, picked:new Set(j.dates.map(d=>d.id)), pickedWork:new Set(work.map(w=>w.id)) }; crCollapsed = false; }
+    else { const work = j.work||[]; crReview = { items:j.dates, work, parties:j.parties||{}, summary:j.summary||"", fileName:j.fileName||file.name, mode, picked:new Set(j.dates.map(d=>d.id)), pickedWork:new Set(work.map(w=>w.id)) }; crCollapsed = false; }
   }catch(e){ toast("⚠ "+(e.message||"Could not read that file"),"#c0392b"); }
   crReading = false;
   if(currentProject() && currentProject().id===p.id) renderCriticalPanel(p);
@@ -3507,10 +3586,18 @@ async function crReviewAccept(replace){
     const addedWork = work.map(w=>({ ...w, id:uid(), files:[], date:"", done:false }));
     ok = await lwApply(list=>replace ? addedWork : list.concat(addedWork));
   }
+  if(ok){
+    const found = crReview.parties||{}, cur = currentProject();
+    if(cur && Object.keys(found).length){                              // fill in the parties and property; only blanks unless replacing
+      const info = { ...dealInfoOf(cur) };
+      Object.keys(found).forEach(k=>{ if(found[k] && (replace || !(info[k]||"").trim())) info[k] = found[k]; });
+      if(JSON.stringify(info)!==JSON.stringify(dealInfoOf(cur))) await crDealPersist(cur, info);
+    }
+  }
   if(ok){ crReview = null; const p=currentProject(); if(p) renderCriticalPanel(p); toast("✓ "+(picked.length?picked.length+" critical dates":"")+(picked.length&&work.length?" and ":"")+(work.length?work.length+" landlord's work items":"")+" added","#2e7d32"); }
 }
 function crReviewHtml(by){
-  const r = crReview, eff = resolveCritical(r.items), p = currentProject();
+  const r = crReview, solved = critSolve(r.items), eff = solved.eff, moves = solved.moved, p = currentProject();
   const has = critList(p).length>0 || lwList(p).length>0, n = r.picked.size + (r.pickedWork||new Set()).size;
   const workRows = (r.work||[]).map(w=>`<div class="crRevWork" style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);align-items:flex-start;">
       <input type="checkbox" ${r.pickedWork.has(w.id)?"checked":""} onchange="crReviewToggleWork('${w.id}')" style="margin-top:3px;">
@@ -3520,13 +3607,14 @@ function crReviewHtml(by){
   const rows = r.items.map(x=>`<div class="crRevRow" style="display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);align-items:flex-start;">
       <input type="checkbox" ${r.picked.has(x.id)?"checked":""} onchange="crReviewToggle('${x.id}')" style="margin-top:3px;">
       <div style="flex:1;min-width:0;"><div style="font-size:12px;font-weight:600;color:var(--text);">${escapeHtml(x.label)}</div>
-        <div style="font-size:10px;color:var(--muted);font-weight:600;margin-top:2px;">${critRule(x,Object.fromEntries(r.items.map(i=>[i.id,i])))}</div>
+        <div style="font-size:10px;color:var(--muted);font-weight:600;margin-top:2px;">${critRule(x,Object.fromEntries(r.items.map(i=>[i.id,i])))}${x.party?` · <span style="color:var(--text2);">Responsible: ${escapeHtml(x.party)}</span>`:""} · <span style="color:var(--text2);">${CRIT_GROUPS.find(g=>g.key===critGroupOf(x,Object.fromEntries(r.items.map(i=>[i.id,i]))))?.label||""}</span>${moves[x.id]?` · <span style="color:#b26a00;">${critMovedText(moves[x.id])}</span>`:""}</div>
         ${x.source?`<div style="font-size:11px;color:var(--text2);margin-top:3px;font-style:italic;">${escapeHtml(x.source)}</div>`:""}
         ${x.note?`<div style="font-size:11px;color:#b26a00;margin-top:2px;">${escapeHtml(x.note)}</div>`:""}</div>
       <div style="font-size:12px;font-weight:700;color:var(--ink);white-space:nowrap;">${eff[x.id]?critNiceDate(eff[x.id]):"—"}</div></div>`).join("");
   return `<div id="crReview" style="border:1px solid #ef6c00;border-radius:8px;padding:12px 14px;margin:0 0 12px;background:var(--card);">
     <div style="font-size:12px;font-weight:700;color:var(--ink);"><i class="ti ti-file-search"></i> ${r.items.length} date${r.items.length===1?"":"s"}${(r.work||[]).length?` and ${r.work.length} landlord's work item${r.work.length===1?"":"s"}`:""} found in ${escapeHtml(r.fileName)} <span style="font-weight:600;color:var(--muted);">(${r.mode==="list"?"date list":r.mode==="lease"?"lease":"PSA"})</span></div>
     ${r.summary?`<div style="font-size:11px;color:var(--text2);margin:4px 0;">${escapeHtml(r.summary)}</div>`:""}
+    ${(()=>{ const f=r.parties||{}, ks=Object.keys(f).filter(k=>f[k]); const names={seller:"Seller",buyer:"Buyer",landlord:"Landlord",tenant:"Tenant",property:"Property",title_company:"Title company"}; return ks.length?`<div id="crRevParties" style="font-size:11px;color:var(--text2);margin:2px 0 6px;"><b>Parties found:</b> ${ks.map(k=>`${names[k]||k}: ${escapeHtml(f[k])}`).join(" · ")}</div>`:""; })()}
     <div style="font-size:11px;color:#b26a00;margin:4px 0 6px;font-weight:600;">Read before adding: check each date against the ${crReview.mode==="list"?"list":crReview.mode==="lease"?"lease":"contract"}. Dates shown as — need a date once the milestone happens.</div>
     ${r.items.length?rows:""}
     ${workRows?`<div style="font-size:11px;font-weight:700;color:#00897b;letter-spacing:.06em;text-transform:uppercase;margin:12px 0 2px;"><i class="ti ti-hammer"></i> Landlord's work</div>${workRows}`:""}
@@ -3571,6 +3659,7 @@ function crSaveEdit(){
   if(!label){ toast("Give the date a name","#c0392b"); return; }
   const mode = document.getElementById("crfMode").value;
   const note = document.getElementById("crfNote").value.trim();
+  const party = document.getElementById("crfParty").value.replace(/\s+/g," ").trim().slice(0,60), roll = document.getElementById("crfRoll").value, group = document.getElementById("crfGroup").value;
   let entry;
   if(mode==="calc"){
     const base = document.getElementById("crfBase").value;
@@ -3583,8 +3672,8 @@ function crSaveEdit(){
     entry = { kind:mode, date:document.getElementById("crfDate").value||"", base:"", offset:0, unit:"calendar", detached:false };
   }
   crApply(list=>{
-    if(crEditing==="new") list.push({ id:uid(), done:false, source:"", ...entry, label, note });
-    else { const x=list.find(e=>e.id===crEditing); if(!x) return null; Object.assign(x, entry, { label, note }); }
+    if(crEditing==="new") list.push({ id:uid(), done:false, source:"", ...entry, label, note, party, roll, group });
+    else { const x=list.find(e=>e.id===crEditing); if(!x) return null; Object.assign(x, entry, { label, note, party, roll, group }); }
     return list;
   });
 }
@@ -3595,6 +3684,7 @@ function crEditorHtml(list, existing){
   const bases = list.filter(e=>(!existing || (e.id!==existing.id && !blocked.has(e.id))));
   const mode = x.kind;
   const num = Math.abs(x.offset||0), dir = (x.offset||0)<0 ? "before" : "after";
+  const rollSel = x.roll || (x.kind==="calc" ? "auto" : "none");
   const opt = (v,l,sel)=>`<option value="${v}" ${sel?"selected":""}>${l}</option>`;
   return `<div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -3610,6 +3700,12 @@ function crEditorHtml(list, existing){
       <select id="crfDir" style="${inp}">${opt("after","after",dir==="after")}${opt("before","before",dir==="before")}</select>
       <select id="crfBase" style="${inp}"><option value="">— pick a date —</option>${bases.map(b=>opt(escapeHtml(b.id),escapeHtml(b.label),b.id===x.base)).join("")}</select>
     </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <input id="crfParty" list="crPartyList" maxlength="60" value="${escapeHtml(x.party||"")}" placeholder="Responsible party (e.g. Buyer)" style="${inp}width:200px;">
+      <datalist id="crPartyList">${["Buyer","Seller","Both parties","Title company","Escrow agent","Lender","Broker","Tenant","Landlord"].map(v=>`<option value="${v}">`).join("")}</datalist>
+      <select id="crfRoll" title="What happens when the date lands on a weekend or holiday" style="${inp}">${opt("auto","Weekend/holiday: move automatically",rollSel==="auto")}${opt("next","Weekend/holiday: next business day",rollSel==="next")}${opt("prev","Weekend/holiday: previous business day",rollSel==="prev")}${opt("none","Weekend/holiday: don't move",rollSel==="none")}</select>
+      <select id="crfGroup" title="Which list this date is shown in" style="${inp}">${opt("","List: choose automatically",!x.group)}${CRIT_GROUPS.map(g=>opt(g.key,"List: "+g.label,x.group===g.key)).join("")}</select>
+    </div>
     <input id="crfNote" value="${escapeHtml(x.note||"")}" placeholder="Note (optional)" style="${inp}">
     <div style="display:flex;gap:8px;">
       <button type="button" class="btn-gold" style="padding:4px 14px;font-size:10px;" onclick="crSaveEdit()">Save</button>
@@ -3618,11 +3714,11 @@ function crEditorHtml(list, existing){
 }
 function renderCriticalPanel(p){
   const el = crEl();
-  if(crProjId !== p.id){ crProjId = p.id; crEditing = null; crReview = null; crReading = false; }
+  if(crProjId !== p.id){ crProjId = p.id; crEditing = null; crReview = null; crReading = false; crDealEditing = false; }
   if(!critVisible(p)){ el.style.display="none"; el.innerHTML=""; return; }
   el.style.display = "block";
   crPanelProject = p;
-  const list = critList(p), eff = resolveCritical(list), by = {}; list.forEach(x=>by[x.id]=x);
+  const list = critList(p), solved = critSolve(list), eff = solved.eff, moves = solved.moved, by = {}; list.forEach(x=>by[x.id]=x);
   const can = canEditCrit(p), accent = "#ef6c00";
   const sorted = list.slice().sort((a,b)=>{
     if(a.done!==b.done) return a.done?1:-1;
@@ -3634,7 +3730,8 @@ function renderCriticalPanel(p){
   const collapsed = crCollapsed && !crEditing;
   const summary = list.length ? (next ? `Next: ${escapeHtml(next.x.label)} · ${critNiceDate(next.d)}` : `${list.length} date${list.length===1?"":"s"}`) : "none yet";
   const iconBtn = (icon,title,js)=>`<i class="ti ti-${icon}" title="${title}" onclick="${js}" style="cursor:pointer;color:var(--muted);font-size:14px;"></i>`;
-  const rows = sorted.map(x=>{
+  const rowsArr = sorted.map(x=>{
+    const html = (()=>{
     if(crEditing===x.id && can) return crEditorHtml(list, x);
     const d = eff[x.id], pinned = x.kind==="calc" && x.detached;
     const dateCtl = can
@@ -3644,16 +3741,24 @@ function renderCriticalPanel(p){
       <input type="checkbox" ${x.done?"checked":""} ${can?"":"disabled"} onchange="crToggleDone('${x.id}')" title="Mark done" style="margin-top:3px;">
       <div style="flex:1;min-width:0;">
         <div style="font-size:12px;font-weight:600;color:var(--text);${x.done?"text-decoration:line-through;":""}">${escapeHtml(x.label)}</div>
-        <div style="font-size:10px;color:var(--muted);font-weight:600;margin-top:2px;">${critRule(x,by)}${pinned?` · <span style="color:#b26a00;">date pinned by hand</span>${can?` <a href="#" onclick="crRelink('${x.id}');return false;" style="color:var(--blue);">Relink</a>`:""}`:""}${x.source?" · "+escapeHtml(x.source):""}</div>
+        <div style="font-size:10px;color:var(--muted);font-weight:600;margin-top:2px;">${critRule(x,by)}${moves[x.id]?` · <span style="color:#b26a00;">${critMovedText(moves[x.id])}</span>`:""}${pinned?` · <span style="color:#b26a00;">date pinned by hand</span>${can?` <a href="#" onclick="crRelink('${x.id}');return false;" style="color:var(--blue);">Relink</a>`:""}`:""}${x.source?" · "+escapeHtml(x.source):""}</div>
         ${x.note?`<div style="font-size:11px;color:var(--text2);margin-top:3px;white-space:pre-wrap;">${escapeHtml(x.note)}</div>`:""}
       </div>
-      <div style="text-align:right;display:flex;flex-direction:column;gap:3px;align-items:flex-end;">
+      <div class="crParty" style="width:96px;flex:none;font-size:11px;font-weight:600;color:var(--text2);overflow-wrap:anywhere;padding-top:1px;">${x.party?escapeHtml(x.party):'<span style="color:var(--muted);font-weight:400;">—</span>'}</div>
+      <div style="text-align:right;display:flex;flex-direction:column;gap:3px;align-items:flex-end;width:132px;flex:none;">
         <div class="crDate" style="font-size:12px;font-weight:700;color:var(--ink);">${d?critNiceDate(d):"—"}</div>
         ${critChip(d,x.done)}
         ${dateCtl}
       </div>
       ${can?`<div style="display:flex;gap:8px;padding-top:2px;">${iconBtn("pencil","Edit",`crEdit('${x.id}')`)}${iconBtn("trash","Delete",`crDelete('${x.id}')`)}</div>`:""}
     </div>`;
+    })();
+    return { x, html };
+  });
+  const rows = CRIT_GROUPS.map(g=>{
+    const items = rowsArr.filter(r=>critGroupOf(r.x,by)===g.key);
+    if(!items.length) return "";
+    return `<div class="crGroup" data-group="${g.key}"><div class="crGroupHead" style="display:flex;align-items:center;gap:8px;margin:12px 0 2px;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${accent};"><span>${g.label}</span><span style="font-weight:600;color:var(--muted);letter-spacing:0;">${items.length}</span><span style="flex:1;height:1px;background:var(--border);"></span></div>${items.map(r=>r.html).join("")}</div>`;
   }).join("");
   const adder = can ? (crEditing==="new" ? crEditorHtml(list, null) : `<div style="padding-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;"><button type="button" id="crAdd" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crEdit('new')"><i class="ti ti-plus"></i> Add date</button>
     <button type="button" id="crPsaBtn" class="btn-ghost" ${crReading?"disabled":""} style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="document.getElementById('crPsaFile').click()"><i class="ti ti-file-upload"></i> ${crReading?"Reading… (about a minute)":(dealGroupOf(p)==="lease"?"Read lease":"Read PSA")}</button>
@@ -3665,7 +3770,7 @@ function renderCriticalPanel(p){
       <div style="font-size:11px;font-weight:700;color:${accent};letter-spacing:.08em;text-transform:uppercase;flex:1;"><i class="ti ti-calendar-event"></i> Critical dates${collapsed?` <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:6px;">${summary}</span>`:""}</div>
       <span style="font-size:11px;color:${accent};font-weight:600;white-space:nowrap;">${collapsed?"&#9660; Expand":"&#9650; Collapse"}</span>
     </div>
-    ${collapsed?"":`<div id="crBody">${crReview&&can?crReviewHtml():""}${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?` Add one below, or use ${dealGroupOf(p)==="lease"?"Read lease":"Read PSA"} or Read date list to pull them from a document.`:""}</div>`}${adder}${list.length?`<div style="padding-top:${can?6:10}px;"><button type="button" id="crPdfBtn" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crDownloadPdf()"><i class="ti ti-file-download"></i> Download PDF</button></div>`:""}</div>`}
+    ${collapsed?"":`<div id="crBody">${dealInfoHtml(p,can)}${crReview&&can?crReviewHtml():""}${rows&&!crEditing?`<div class="crColHead" style="display:flex;gap:10px;padding:0 0 4px;border-bottom:1px solid var(--border);font-size:9px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);"><span style="width:13px;flex:none;"></span><span style="flex:1;">Item</span><span style="width:96px;flex:none;">Responsible</span><span style="width:132px;flex:none;text-align:right;">Due</span>${can?'<span style="width:34px;flex:none;"></span>':""}</div>`:""}${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?` Add one below, or use ${dealGroupOf(p)==="lease"?"Read lease":"Read PSA"} or Read date list to pull them from a document.`:""}</div>`}${adder}${list.length?`<div style="padding-top:${can?6:10}px;"><button type="button" id="crPdfBtn" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crDownloadPdf()"><i class="ti ti-file-download"></i> Download PDF</button></div>`:""}</div>`}
   </div>`;
 }
 
@@ -3700,15 +3805,15 @@ function pdfWrap(text,size,maxW,bold){
 }
 function critRulePlain(x,by){ const d=document.createElement("div"); d.innerHTML=critRule(x,by); return d.textContent; }
 function critPdfBytes(p){
-  const list = critList(p), eff = resolveCritical(list), by = {}; list.forEach(x=>by[x.id]=x);
+  const list = critList(p), solved = critSolve(list), eff = solved.eff, moves = solved.moved, by = {}; list.forEach(x=>by[x.id]=x);
   const items = list.slice().sort((a,b)=>{ const da=eff[a.id], db=eff[b.id]; if(!da&&!db) return 0; if(!da) return 1; if(!db) return -1; return da<db?-1:da>db?1:0; });
-  const PW=612, PH=792, M=54, TOP=PH-M, BOTTOM=M+22, XD=M, XI=M+118, XS=M+400, WI=XS-XI-12, WS=PW-M-XS;
+  const PW=612, PH=792, M=54, TOP=PH-M, BOTTOM=M+22, XD=M, XI=M+108, XP=M+292, XS=M+398, WI=XP-XI-10, WP=XS-XP-8, WS=PW-M-XS;
   const pages = []; let ops, y;
   const esc = s=>pdfEnc(s).replace(/[\\()]/g,"\\$&");
   const text = (x,yy,s,size,bold,gray)=>ops.push(`BT /F${bold?2:1} ${size} Tf ${gray} g ${x.toFixed(1)} ${yy.toFixed(1)} Td (${esc(s)}) Tj ET`);
   const rule = (yy,gray)=>ops.push(`${gray} g ${M} ${yy.toFixed(1)} ${PW-2*M} 0.6 re f`);
   const head = ()=>{
-    text(XD,y-9,"DATE",7.5,true,0.45); text(XI,y-9,"ITEM",7.5,true,0.45); text(XS,y-9,"STATUS",7.5,true,0.45);
+    text(XD,y-9,"DATE",7.5,true,0.45); text(XI,y-9,"ITEM",7.5,true,0.45); text(XP,y-9,"RESPONSIBLE",7.5,true,0.45); text(XS,y-9,"STATUS",7.5,true,0.45);
     y -= 16; rule(y,0.2); y -= 4;
   };
   const newPage = first=>{
@@ -3718,20 +3823,29 @@ function critPdfBytes(p){
       pdfWrap(p.name||"Project",12,PW-2*M,true).forEach(l=>{ text(M,y-12,l,12,true,0.1); y -= 15; });
       const meta = [p.type, p.status, p.address].filter(Boolean).join("  |  ");
       if(meta) pdfWrap(meta,9,PW-2*M,false).forEach(l=>{ text(M,y-9,l,9,false,0.4); y -= 12; });
-      text(M,y-9,"Prepared "+critNiceDate(todayStr()),9,false,0.4); y -= 20;
+      text(M,y-9,"Prepared "+critNiceDate(todayStr()),9,false,0.4); y -= 18;
+      y -= 2; rule(y,0.8); y -= 8;
+      dealInfoValues(p).forEach(v=>{
+        const lines = pdfWrap(v.value||"Not entered",10,PW-2*M-92,true);
+        text(M,y-10,v.label.toUpperCase(),7.5,true,0.45);
+        lines.forEach((l,i)=>text(M+92,y-10-i*12,l,10,!!v.value,v.value?0.1:0.5));
+        y -= Math.max(14, lines.length*12+3);
+      });
+      y -= 4; rule(y,0.8); y -= 12;
     }
     head();
   };
   newPage(true);
   if(!items.length){ text(XD,y-12,"No critical dates on this project yet.",10,false,0.3); y -= 16; }
-  items.forEach(x=>{
+  const drawItem = x=>{
     const d = eff[x.id], d0 = d ? dDiff(d,todayStr()) : null;
-    const status = x.done ? "Done" : d==null ? "No date yet" : d0<0 ? `${-d0} day${d0===-1?"":"s"} overdue` : d0===0 ? "Today" : `in ${d0} day${d0===1?"":"s"}`;
+    const status = x.done ? "Done" : !d ? "No date yet" : d0<0 ? `${-d0} day${d0===-1?"":"s"} overdue` : d0===0 ? "Today" : `in ${d0} day${d0===1?"":"s"}`;
     const label = pdfWrap((x.done?"[done] ":"")+x.label,10,WI,true);
-    const basis = pdfWrap([critRulePlain(x,by), x.kind==="calc"&&x.detached?"date pinned by hand":"", x.source||""].filter(Boolean).join("  |  "),8,WI,false);
+    const basis = pdfWrap([critRulePlain(x,by), x.kind==="calc"&&x.detached?"date pinned by hand":"", moves[x.id]?critMovedText(moves[x.id]):"", x.source||""].filter(Boolean).join("  |  "),8,WI,false);
     const note = x.note ? pdfWrap(x.note,8.5,WI,false) : [];
+    const party = x.party ? pdfWrap(x.party,9,WP,false) : [];
     const dateLines = pdfWrap(d ? critNiceDate(d) : "Not set",10,XI-XD-10,true);
-    const h = Math.max(label.length*13 + basis.length*10.5 + note.length*11 + (note.length?3:0), dateLines.length*13) + 12;
+    const h = Math.max(label.length*13 + basis.length*10.5 + note.length*11 + (note.length?3:0), dateLines.length*13, party.length*11) + 12;
     if(y-h < BOTTOM) newPage(false);
     let yy = y-4;
     dateLines.forEach(l=>{ text(XD,yy-9,l,10,true,0.1); yy -= 13; });
@@ -3739,8 +3853,16 @@ function critPdfBytes(p){
     label.forEach(l=>{ text(XI,yy-9,l,10,true,x.done?0.5:0.1); yy -= 13; });
     basis.forEach(l=>{ text(XI,yy-8,l,8,false,0.4); yy -= 10.5; });
     if(note.length){ yy -= 3; note.forEach(l=>{ text(XI,yy-8.5,l,8.5,false,0.25); yy -= 11; }); }
+    party.forEach((l,i)=>text(XP,y-4-9-i*11,l,9,false,0.2));
     pdfWrap(status,9,WS,true).forEach((l,i)=>text(XS,y-4-9-i*11,l,9,true,x.done?0.3:(d0!=null&&d0<0?0.0:0.15)));
     y -= h; rule(y+3,0.85);
+  };
+  CRIT_GROUPS.forEach(g=>{
+    const gi = items.filter(x=>critGroupOf(x,by)===g.key);
+    if(!gi.length) return;
+    if(y-70 < BOTTOM) newPage(false);
+    y -= 6; text(M,y-10,g.label.toUpperCase()+"  ("+gi.length+")",9,true,0.1); y -= 18;
+    gi.forEach(drawItem);
   });
   pages.forEach((o,i)=>{
     o.push(`BT /F1 8 Tf 0.5 g ${M} ${M-12} Td (${esc(p.name||"")}) Tj ET`);
