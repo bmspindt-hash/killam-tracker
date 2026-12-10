@@ -1046,6 +1046,7 @@ const REVIEW_WRITES_OK = [
   /^\/api\/admin-tasks\/[A-Za-z0-9_-]+$/,
   /^\/api\/me\/theme$/,
   /^\/api\/projects\/[A-Za-z0-9_-]+\/critical-dates$/,
+  /^\/api\/projects\/[A-Za-z0-9_-]+\/deal-info$/,
   /^\/api\/projects\/[A-Za-z0-9_-]+\/extract-dates$/,
   /^\/api\/projects\/[A-Za-z0-9_-]+\/landlord-work$/
 ];
@@ -1505,7 +1506,7 @@ function renderProjectBoard(){
   const empty = document.getElementById("projectBoardEmpty");
   grid.innerHTML = "";
   empty.style.display = openProjects.length ? "none" : "block";
-  empty.textContent = isAdminRole() ? "No projects need you right now. Projects in Escrow or at Lease executed, and any project someone assigns you a task on, appear here." : "No active projects. Click New project to get started.";
+  empty.textContent = isLegalRole() ? "No projects need legal right now. Projects in Escrow or at Lease executed appear here, and stay after closing until their post-closing items are done." : isAdminRole() ? "No projects need you right now. Projects in Escrow or at Lease executed, and any project someone assigns you a task on, appear here." : "No active projects. Click New project to get started.";
   document.getElementById("activeProjectCount").textContent = openProjects.length+" project"+(openProjects.length!==1?"s":"");
   fillGrouped(grid, openProjects, buildCard, !filter);
 
@@ -2823,9 +2824,12 @@ document.getElementById("projPickerClose").onclick  = () => {
 
 // ── Roles & Team ──────────────────────────────────────────────
 // The server is what actually enforces permissions; this only decides what to SHOW.
-const ROLE_LABEL = {owner:"Owner", supervisor:"Supervisor", agent:"Agent", admin:"Lease Admin"};
+const ROLE_LABEL = {owner:"Owner", supervisor:"Supervisor", agent:"Agent", admin:"Lease Admin", attorney:"Attorney", paralegal:"Paralegal"};
+const BOARD_ROLES = ["admin","attorney","paralegal"];        // roles that hold no projects of their own
+const isBoardRoleName = r => BOARD_ROLES.includes(r);
 function myRole(){ return (state.me && state.me.role) || "agent"; }
-const isAdminRole = ()=>myRole()==="admin";   // the Lease Admin: works her assigned tasks, never owns or edits projects
+const isAdminRole = ()=>isBoardRoleName(myRole());   // Lease Admin, Attorney, Paralegal: work the projects shared with them, never own or edit projects
+const isLegalRole = ()=>myRole()==="attorney" || myRole()==="paralegal";
 
 // ── Colour schemes ─────────────────────────────────────────────
 const THEME_META = {
@@ -2895,7 +2899,7 @@ function applyRole(){
   const canExport = me.role==="owner";   // export is owner-only
   document.getElementById("btnExport").style.display = canExport ? "" : "none";
   document.getElementById("mobileExportLink").style.display = canExport ? "flex" : "none";
-  document.body.classList.toggle("role-admin", me.role==="admin");
+  document.body.classList.toggle("role-admin", isBoardRoleName(me.role));
   const chip = document.getElementById("userChip");
   chip.textContent = (me.name || me.username || "") + (me.role ? " · " + ROLE_LABEL[me.role] : "");
   chip.style.display = me.role ? "" : "none";
@@ -2948,7 +2952,7 @@ async function renderTeam(){
       + '<div style="display:flex;gap:8px;flex-wrap:wrap;">'
       + '<input id="invName" placeholder="Full name" style="'+inp+'flex:1;min-width:160px;">'
       + '<input id="invEmail" type="email" placeholder="Email" style="'+inp+'flex:1;min-width:200px;">'
-      + '<select id="invRole" style="'+inp+'"><option value="agent">Agent</option><option value="supervisor">Supervisor</option><option value="admin">Lease Admin</option></select>'
+      + '<select id="invRole" style="'+inp+'"><option value="agent">Agent</option><option value="supervisor">Supervisor</option><option value="admin">Lease Admin</option><option value="attorney">Attorney</option><option value="paralegal">Paralegal</option></select>'
       + '<button id="invSend" class="btn-team" type="button">Create invite</button></div>'
       + '<p id="invMsg" style="display:none;font-size:12px;color:#a32d2d;margin:10px 0 0;"></p>'
       + '<div id="invLinkHolder"></div></div>';
@@ -2962,7 +2966,7 @@ async function renderTeam(){
     const status = !u.active ? '<span style="color:#a32d2d;">Deactivated</span>' : u.pending ? '<span style="color:#b26a00;">Invite pending</span>' : '<span style="color:#2e7d32;">Active</span>';
     let roleCell = escapeHtml(ROLE_LABEL[u.role]||u.role);
     if(isOwner && u.role!=="owner"){
-      roleCell = '<select class="teamRole" data-id="'+escapeHtml(u.id)+'" style="'+inp+'padding:4px 8px;"><option value="agent"'+(u.role==="agent"?" selected":"")+'>Agent</option><option value="supervisor"'+(u.role==="supervisor"?" selected":"")+'>Supervisor</option><option value="admin"'+(u.role==="admin"?" selected":"")+'>Lease Admin</option></select>';
+      roleCell = '<select class="teamRole" data-id="'+escapeHtml(u.id)+'" style="'+inp+'padding:4px 8px;"><option value="agent"'+(u.role==="agent"?" selected":"")+'>Agent</option><option value="supervisor"'+(u.role==="supervisor"?" selected":"")+'>Supervisor</option><option value="admin"'+(u.role==="admin"?" selected":"")+'>Lease Admin</option><option value="attorney"'+(u.role==="attorney"?" selected":"")+'>Attorney</option><option value="paralegal"'+(u.role==="paralegal"?" selected":"")+'>Paralegal</option></select>';
     }
     let actions = "";
     if(isOwner && u.role!=="owner"){
@@ -2990,7 +2994,7 @@ async function renderTeam(){
   html += '</tbody></table><div id="teamLinkHolder"></div></div>';
 
   // Hand off my own projects to someone else
-  const targets = teamUsers.filter(u=>u.active && !u.pending && u.id!==myId && u.role!=="admin");   // a Lease Admin never holds projects
+  const targets = teamUsers.filter(u=>u.active && !u.pending && u.id!==myId && !isBoardRoleName(u.role));   // a Lease Admin, Attorney or Paralegal never holds projects
   html += '<div style="'+card+'"><p style="'+h+'">Hand off projects</p>';
   if(!state.projects.length){
     html += '<p style="font-size:13px;color:var(--muted);margin:0;">You have no projects to hand off.</p>';
@@ -3137,7 +3141,7 @@ async function renderTeamOverview(){
     + '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;">'
     + r.people.map(u=>{
         const unseen = u.flagged ? `<span title="Projects where ${escapeHtml(u.name)} hasn't opened your note, task, or assignment yet" style="font-size:10px;font-weight:700;color:var(--purple-text);background:#6a1b9a18;padding:3px 9px;border-radius:999px;"><i class="ti ti-flag-3"></i> ${u.flagged} unseen</span>` : "";
-        const idle = (u.role!=="admin" && (u.idleRed||u.idleYellow||u.flagged))
+        const idle = (!isBoardRoleName(u.role) && (u.idleRed||u.idleYellow||u.flagged))
           ? `<div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">${unseen}${u.idleRed?`<span style="font-size:10px;font-weight:700;color:#c62828;background:#c6282818;padding:3px 9px;border-radius:999px;"><i class="ti ti-clock-pause"></i> ${u.idleRed} idle 14d+</span>`:""}${u.idleYellow?`<span style="font-size:10px;font-weight:700;color:#b26a00;background:#f9a82522;padding:3px 9px;border-radius:999px;"><i class="ti ti-clock-pause"></i> ${u.idleYellow} idle 7d+</span>`:""}</div>`
           : "";
         const split = [u.leases?u.leases+" lease"+(u.leases>1?"s":""):"", u.salesPurchases?u.salesPurchases+" sale/purchase"+(u.salesPurchases>1?"s":""):""].filter(Boolean).join(" · ");
@@ -3147,12 +3151,12 @@ async function renderTeamOverview(){
             <span style="font-size:9px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:var(--gray);padding:2px 8px;border-radius:999px;">${escapeHtml(ROLE_LABEL[u.role]||u.role)}</span>
           </div>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
-            ${u.role==="admin"
+            ${isBoardRoleName(u.role)
               ? stat(u.openTasks,"Open tasks","var(--ink)") + stat(u.overdue,"Overdue",u.overdue?"#a32d2d":"#2e7d32") + stat(u.completed7,"Done · 7 days","#2e7d32")
               : stat(u.activeProjects,"Active","var(--ink)") + stat(u.overdue,"Overdue",u.overdue?"#a32d2d":"#2e7d32") + stat(u.supervisorOpen,"Admin tasks",u.supervisorOpen?"var(--purple-text)":"var(--muted)")}
           </div>
           ${idle}
-          <div style="font-size:11px;color:var(--muted);margin-top:10px;">${u.role==="admin" ? (u.assignedProjects+" project"+(u.assignedProjects!==1?"s":"")+" with open work · "+u.completedTotal+" completed in all") : (split||(u.totalProjects?u.totalProjects+" project"+(u.totalProjects>1?"s":""):"No projects yet"))}</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:10px;">${u.role==="admin" ? (u.assignedProjects+" project"+(u.assignedProjects!==1?"s":"")+" with open work · "+u.completedTotal+" completed in all") : isBoardRoleName(u.role) ? ("Works every project in Escrow or at Lease executed · "+u.completedTotal+" completed in all") : (split||(u.totalProjects?u.totalProjects+" project"+(u.totalProjects>1?"s":""):"No projects yet"))}</div>
         </button>`;
       }).join("")
     + '</div></div>';
@@ -3193,7 +3197,7 @@ async function openReassign(){
   let r; try { r = await apiFetch("/api/users"); } catch(e){ return; }
   if(r.error){ toast(r.error,"#c0392b"); return; }
   const currentOwner = (state.viewing && state.viewing.id) || (state.me && state.me.id);
-  const targets = r.users.filter(u=>u.active && !u.pending && u.id!==currentOwner && u.role!=="admin");
+  const targets = r.users.filter(u=>u.active && !u.pending && u.id!==currentOwner && !isBoardRoleName(u.role));
   if(!targets.length){ toast("There is nobody else to hand this to yet","#888"); return; }
   const ov = document.createElement("div");
   ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9500;display:flex;align-items:center;justify-content:center;";
@@ -3443,6 +3447,7 @@ function critDescendants(list, id){
 }
 function canEditCrit(p){
   if(!state.me) return false;
+  if(isLegalRole()) return true;                                      // the server only sends legal the projects they work on
   if(isAdminRole()) return ADMIN_SHARED.includes(p.status);          // the Lease Admin works the dates of projects in escrow or with an executed lease
   return myRole()==="owner" || myRole()==="supervisor" || p.owner_id===state.me.id;
 }
@@ -3482,7 +3487,7 @@ async function crDealPersist(p, info){
   try{
     const r = await apiFetch("/api/projects/"+p.id+"/deal-info","PUT",{info});
     if(!r || r.error || !r.ok){ toast("⚠ "+((r&&r.error)||"Save failed"),"#c0392b"); return false; }
-    p.deal_info = r.deal_info; return true;
+    p.deal_info = r.deal_info; if(r.notes) crTakeNotes(p, r.notes); return true;
   }catch(e){ toast("⚠ "+(e.message||"Save failed"),"#c0392b"); return false; }
 }
 async function crDealSave(){
@@ -3525,11 +3530,14 @@ function crEl(){
   }
   return el;
 }
+// When someone other than the project's holder changes dates or parties, the server adds a line to the journal and sends it back.
+function crTakeNotes(p, notes){ p.notes = notes; if(currentProject() && currentProject().id===p.id){ try{ renderDetailNotes(p); }catch(e){} } }
 async function crPersist(p, list){
   try{
     const r = await apiFetch("/api/projects/"+p.id+"/critical-dates","PUT",{dates:list});
     if(!r || r.error || !r.ok){ toast("⚠ "+((r&&r.error)||"Save failed"),"#c0392b"); return false; }
     p.critical_dates = r.critical_dates;
+    if(r.notes) crTakeNotes(p, r.notes);
     return true;
   }catch(e){ toast("⚠ "+(e.message||"Save failed"),"#c0392b"); return false; }
 }
@@ -3764,7 +3772,7 @@ function renderCriticalPanel(p){
     <button type="button" id="crPsaBtn" class="btn-ghost" ${crReading?"disabled":""} style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="document.getElementById('crPsaFile').click()"><i class="ti ti-file-upload"></i> ${crReading?"Reading… (about a minute)":(dealGroupOf(p)==="lease"?"Read lease":"Read PSA")}</button>
     <button type="button" id="crListBtn" class="btn-ghost" ${crReading?"disabled":""} style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="document.getElementById('crListFile').click()"><i class="ti ti-list-details"></i> Read date list</button>
     <input type="file" id="crPsaFile" accept=".pdf,.docx,application/pdf" style="display:none;" onchange="crReadPsa(this,'${dealGroupOf(p)==="lease"?"lease":"psa"}')">
-    <input type="file" id="crListFile" accept=".pdf,.docx,application/pdf" style="display:none;" onchange="crReadPsa(this,'list')"></div>`) : "";
+    <input type="file" id="crListFile" accept=".pdf,.docx,.xlsx,.csv,application/pdf" style="display:none;" onchange="crReadPsa(this,'list')"></div>`) : "";
   el.innerHTML = `<div id="crBox" style="background:var(--card2);border:1px solid var(--border);border-left:4px solid ${accent};border-radius:8px;padding:14px 16px;margin:0 0 14px;">
     <div id="crHeader" role="button" tabindex="0" aria-expanded="${!collapsed}" onclick="crToggleCollapse()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();crToggleCollapse();}" style="display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;margin-bottom:${collapsed?0:6}px;">
       <div style="font-size:11px;font-weight:700;color:${accent};letter-spacing:.08em;text-transform:uppercase;flex:1;"><i class="ti ti-calendar-event"></i> Critical dates${collapsed?` <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:6px;">${summary}</span>`:""}</div>
@@ -3950,6 +3958,7 @@ function renderWeekCritical(){
 function isLeaseType(t){ return t==="Lease" || t==="Renewal"; }
 const LOI_REACHED = ["LOI","Lease agreement","Lease executed","Delivered"];
 function isClosedProject(p){
+  if(isLegalRole()) return false;            // the legal department's list is already limited to projects that still need them
   if(["Closed","Completed","Dead"].includes(p.status)) return true;
   return p.status==="Delivered" && isLeaseType(p.type);       // a delivered lease is finished (for construction, Delivered is not)
 }
@@ -4004,7 +4013,7 @@ async function lwApply(mutate){
   try{
     const r = await apiFetch("/api/projects/"+p.id+"/landlord-work","PUT",{items:next});
     if(!r || r.error || !r.ok){ toast("⚠ "+((r&&r.error)||"Save failed"),"#c0392b"); renderLandlordPanel(p); return false; }
-    p.landlord_work = r.landlord_work; lwEditing = null; renderLandlordPanel(p);
+    p.landlord_work = r.landlord_work; if(r.notes) crTakeNotes(p, r.notes); lwEditing = null; renderLandlordPanel(p);
     try{ renderWeekCritical(); }catch(e){}
     return true;
   }catch(e){ toast("⚠ "+(e.message||"Save failed"),"#c0392b"); renderLandlordPanel(p); return false; }
