@@ -5422,6 +5422,100 @@ async function handleInviteLink(inviteToken){
     }
   }
 })();
+
+// ── Voice dictation for notes ──────────────────────────────────
+// One small mic button follows whichever notes box has focus. It uses the browser's own speech recognition, so there is
+// nothing to install or configure; browsers without it (Firefox) simply never show the button.
+(function(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR) return;
+  let btn = null, target = null, rec = null, listening = false, wantOn = false, base = null, finalText = "", failures = 0;
+  const usable = el => el && el.tagName==="TEXTAREA" && !el.readOnly && !el.disabled && document.contains(el) && el.offsetParent!==null;
+  function ensureBtn(){
+    if(btn) return btn;
+    btn = document.createElement("button");
+    btn.type = "button"; btn.id = "dictateBtn"; btn.setAttribute("aria-label","Dictate this note");
+    btn.style.cssText = "position:fixed;z-index:9999;width:28px;height:28px;border-radius:50%;border:1px solid var(--border,#ccd);background:#fff;color:#16273a;display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;font-size:15px;box-shadow:0 1px 4px rgba(0,0,0,.2);";
+    btn.innerHTML = '<i class="ti ti-microphone"></i>';
+    const press = e=>{ e.preventDefault(); toggle(); };       // keep focus in the note box
+    btn.addEventListener("mousedown", e=>e.preventDefault());
+    btn.addEventListener("click", press);
+    document.body.appendChild(btn);
+    return btn;
+  }
+  function place(){
+    if(!btn) return;
+    if(!usable(target) || (!listening && document.activeElement!==target)){ if(listening) stop(); btn.style.display = "none"; return; }
+    const r = target.getBoundingClientRect();
+    if(r.bottom<0 || r.top>innerHeight){ btn.style.display="none"; return; }
+    btn.style.display = "flex";
+    btn.style.left = Math.max(4, Math.min(innerWidth-32, r.right-34))+"px";
+    btn.style.top  = Math.max(4, Math.min(innerHeight-32, r.bottom-34))+"px";
+  }
+  function paint(){
+    btn.style.background = listening ? "#c62828" : "#fff";
+    btn.style.color = listening ? "#fff" : "#16273a";
+    btn.title = listening ? "Stop dictating" : "Dictate this note";
+    btn.innerHTML = listening ? '<i class="ti ti-player-stop-filled"></i>' : '<i class="ti ti-microphone"></i>';
+  }
+  function compose(interim){
+    const spaced = (base.before && !/\s$/.test(base.before) ? " " : "") + finalText + interim;
+    const tail = spaced.trim() && base.after && !/^\s/.test(base.after) ? " " : "";      // keep the next word from sticking to the dictation
+    target.value = base.before + spaced + tail + base.after;
+    const pos = (base.before + spaced).length; try{ target.setSelectionRange(pos,pos); }catch(e){}
+  }
+  function start(){
+    if(!usable(target)) return;
+    rec = new SR(); rec.lang = "en-US"; rec.continuous = true; rec.interimResults = true;
+    const el = target, s = el.selectionStart==null ? el.value.length : el.selectionStart, e = el.selectionEnd==null ? s : el.selectionEnd;
+    base = { before: el.value.slice(0,s), after: el.value.slice(e) }; finalText = "";
+    rec.onresult = ev=>{
+      let interim = ""; failures = 0;
+      for(let i=ev.resultIndex;i<ev.results.length;i++){
+        const r = ev.results[i], t = r[0].transcript;
+        if(r.isFinal) finalText += (finalText && !/\s$/.test(finalText) ? " " : "") + t.trim(); else interim += t;
+      }
+      compose(interim ? (finalText ? " " : "") + interim.trim() : "");
+      if(!interim) el.dispatchEvent(new Event("input",{bubbles:true}));   // saves through the box's own handler
+    };
+    rec.onerror = ev=>{
+      if(ev.error==="not-allowed" || ev.error==="service-not-allowed"){ wantOn = false; toast("Microphone is blocked. Allow it for this site in the browser's address bar, then try again.","#c0392b"); }
+      else if(ev.error==="audio-capture"){ wantOn = false; toast("No microphone found.","#c0392b"); }
+      else if(ev.error==="network"){ wantOn = false; toast("Dictation needs an internet connection.","#c0392b"); }
+      else failures++;
+    };
+    rec.onend = ()=>{
+      if(wantOn && failures<3 && usable(el) && document.activeElement===el){ try{ base = { before: el.value.slice(0,el.selectionStart), after: el.value.slice(el.selectionEnd) }; finalText=""; rec.start(); return; }catch(e){} }
+      if(listening){ listening = false; wantOn = false; paint(); }
+    };
+    try{ wantOn = true; failures = 0; rec.start(); listening = true; paint(); el.focus(); }catch(e){ wantOn = false; listening = false; paint(); }
+  }
+  function stop(){
+    wantOn = false;
+    if(rec){ try{ rec.stop(); }catch(e){} }
+    if(listening){ listening = false; paint(); }
+    if(target) target.dispatchEvent(new Event("input",{bubbles:true}));
+  }
+  function toggle(){ listening ? stop() : start(); }
+  document.addEventListener("focusin", ev=>{
+    const el = ev.target;
+    if(el===btn) return;
+    if(el && el.tagName==="TEXTAREA"){
+      if(listening && el!==target) stop();
+      target = el; ensureBtn(); paint(); place();
+    } else if(!listening && btn){ target = null; btn.style.display = "none"; }
+  });
+  document.addEventListener("focusout", ev=>{
+    if(ev.target!==target) return;
+    setTimeout(()=>{
+      if(document.activeElement===target || document.activeElement===btn) return;
+      if(listening) stop();
+      if(btn){ btn.style.display = "none"; }
+    }, 150);
+  });
+  addEventListener("scroll", place, true); addEventListener("resize", place);
+  setInterval(()=>{ if(target) place(); }, 400);
+})();
 </script>
 </body>
 </html>
