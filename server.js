@@ -344,8 +344,40 @@ const canWriteProject = (u, p) => u.role === "owner" || p.owner_id === u.id;
 // into the project's journal instead (see recordSupervisorEdit), so the agent can see who changed what.
 const canEditProject  = (u, p) => canWriteProject(u, p) || u.role === "supervisor";
 
-// Same as canReadProject, plus the Lease Admin rule (needs a look at the tasks table, so it is async).
+// ── The legal department ────────────────────────────────────────
+// Attorneys and Paralegals work the projects that are in Escrow or have an executed lease, and stay on them after a sale
+// closes until every post-closing / survival item on the critical dates list is ticked off. A lease leaves their list
+// when it is Delivered. They own no projects; like the Lease Admin they add notes and work the dates, nothing more.
+const LEGAL_ROLES = ["attorney", "paralegal"];
+const BOARD_ROLES = ["admin", ...LEGAL_ROLES];          // roles that hold no projects of their own
+const isLegal = (u) => LEGAL_ROLES.includes(u.role);
+const POST_RE = /surviv|post-?\s?closing|warrant|indemn|hold-?back/i;
+// Same sorting rule as the dates panel in the browser (critGroupOf): x.group wins, otherwise it is worked out.
+function critGroupOfServer(x, by) {
+  const g = x.group;
+  if (g === "post" || g === "event") return g;
+  if (g === "fixed" && x.kind !== "calc") return "fixed";
+  if (x.kind === "fixed") return "fixed";
+  if (x.kind === "event") return "event";
+  if (POST_RE.test((x.label || "") + " " + (x.source || ""))) return "post";
+  const b = by[x.base];
+  if (b && /\bclos(ing|e)\b/i.test(b.label) && !/outside|extend|extension|option/i.test(b.label) && x.offset > 0) return "post";
+  return "event";
+}
+function hasOpenPostClosing(p) {
+  let list; try { list = JSON.parse(p.critical_dates || "[]"); } catch (e) { return false; }
+  if (!Array.isArray(list)) return false;
+  const by = {}; list.forEach(x => { by[x.id] = x; });
+  return list.some(x => !x.done && critGroupOfServer(x, by) === "post");
+}
+function legalSees(p) {
+  if (SHARED_STATUSES.includes(p.status)) return true;
+  return p.status === "Closed" && hasOpenPostClosing(p);
+}
+
+// Same as canReadProject, plus the Lease Admin and legal rules (the Admin check needs the tasks table, so it is async).
 async function canReadProjectDb(u, p) {
+  if (isLegal(u)) return legalSees(p);
   if (u.role !== "admin") return canReadProject(u, p);
   if (SHARED_STATUSES.includes(p.status)) return true;        // every project in escrow or with an executed lease is shared with the Lease Admin
   const r = await pool.query("SELECT 1 FROM tasks WHERE owner_id=$1 AND project_id=$2 AND assigned=TRUE LIMIT 1", [u.id, p.id]);
@@ -353,7 +385,7 @@ async function canReadProjectDb(u, p) {
 }
 
 async function getProjectOwner(projectId) {
-  const r = await pool.query("SELECT id, owner_id, status FROM projects WHERE id=$1", [projectId]);
+  const r = await pool.query("SELECT id, owner_id, status, critical_dates FROM projects WHERE id=$1", [projectId]);
   return r.rows[0] || null;
 }
 
@@ -373,8 +405,10 @@ const projectAccess = (mode) => async (req, res, next) => {
 // For "UPDATE/DELETE ... WHERE id=$1 AND ($2 OR owner_id=$3)": the Owner may touch any row, others only their own.
 const scopeParams = (u) => [u.role === "owner", u.id];
 
-const ROLES = ["owner", "supervisor", "agent", "admin"];
-const ROLE_LABEL = { owner: "Owner", supervisor: "Supervisor", agent: "Agent", admin: "Lease Admin" };
+const ROLES = ["owner", "supervisor", "agent", "admin", "attorney", "paralegal"];
+const ROLE_LABEL = { owner: "Owner", supervisor: "Supervisor", agent: "Agent", admin: "Lease Admin", attorney: "Attorney", paralegal: "Paralegal" };
+const ASSIGNABLE_ROLES = ["supervisor", "agent", "admin", "attorney", "paralegal"];
+const ROLE_ERROR = "Role must be Supervisor, Agent, Lease Admin, Attorney or Paralegal";
 const ROLE_ORDER_SQL = "CASE role WHEN 'owner' THEN 0 WHEN 'supervisor' THEN 1 WHEN 'agent' THEN 2 ELSE 3 END";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
@@ -510,7 +544,7 @@ app.post("/api/users/invite", requireAuth, requireRole("owner"), async (req, res
   const role  = String(req.body.role || "");
   if (!name) return res.status(400).json({ error: "Name is required" });
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: "Enter a valid email address" });
-  if (!["supervisor", "agent", "admin"].includes(role)) return res.status(400).json({ error: "Role must be Supervisor, Agent or Lease Admin" });
+  if (!ASSIGNABLE_ROLES.includes(role)) return res.status(400).json({ error: ROLE_ERROR });
   try {
     const dup = await pool.query("SELECT 1 FROM users WHERE lower(email)=$1 OR lower(username)=$1", [email]);
     if (dup.rows.length) return res.status(409).json({ error: "Someone with that email already exists" });
@@ -542,11 +576,11 @@ app.patch("/api/users/:id", requireAuth, requireRole("owner"), async (req, res) 
     const { name, role, active, email } = req.body;
     const isOwnerAccount = target.role === "owner";
     if (role !== undefined) {
-      if (!["supervisor", "agent", "admin"].includes(role)) return res.status(400).json({ error: "Role must be Supervisor, Agent or Lease Admin" });
+      if (!ASSIGNABLE_ROLES.includes(role)) return res.status(400).json({ error: ROLE_ERROR });
       if (isOwnerAccount) return res.status(400).json({ error: "The owner's role can't be changed" });
-      if (role === "admin") {
+      if (BOARD_ROLES.includes(role)) {
         const held = await client.query("SELECT COUNT(*)::int AS n FROM projects WHERE owner_id=$1", [req.params.id]);
-        if (held.rows[0].n > 0) return res.status(400).json({ error: "This person still holds projects. Hand them off first; a Lease Admin can't own projects." });
+        if (held.rows[0].n > 0) return res.status(400).json({ error: "This person still holds projects. Hand them off first; a Lease Admin, Attorney or Paralegal can't own projects." });
       }
     }
     if (active === false && isOwnerAccount) return res.status(400).json({ error: "The owner can't be deactivated" });
@@ -617,7 +651,7 @@ app.get("/api/state", requireAuth, async (req, res) => {
       if (!t.rows.length) return res.status(404).json({ error: "User not found" });
       target = t.rows[0];
     }
-    const isAdminBoard = target.role === "admin";
+    const isAdminBoard = BOARD_ROLES.includes(target.role);
     const weekId  = await getWeekId(target.id);
     const taskRes = await pool.query("SELECT * FROM tasks WHERE owner_id=$1 ORDER BY created_at ASC", [target.id]);
     const archRes = await pool.query("SELECT * FROM archive WHERE owner_id=$1 ORDER BY archived_at DESC", [target.id]);
@@ -632,11 +666,15 @@ app.get("/api/state", requireAuth, async (req, res) => {
     // A Lease Admin's board holds the projects in Escrow plus those she currently has an unfinished task on, and never the
     // supervisor-only layer. Everyone else sees the projects they hold.
     let projRows;
-    if (isAdminBoard) {
+    if (isAdminBoard && LEGAL_ROLES.includes(target.role)) {
+      const pr = await pool.query("SELECT * FROM projects WHERE status IN ('Escrow','Lease executed','Closed') ORDER BY name ASC");
+      const mine = pr.rows.filter(legalSees);
+      projRows = BOARD_ROLES.includes(req.user.role) ? mine.map(p => ({ ...p, supervisor_notes: "[]", sup_flag_at: null, sup_flag_text: null })) : mine;
+    } else if (isAdminBoard) {
       const pr = await pool.query(
         "SELECT * FROM projects WHERE status IN ('Escrow','Lease executed') OR id IN (SELECT project_id FROM tasks WHERE owner_id=$1 AND assigned=TRUE AND done=FALSE AND project_id IS NOT NULL) ORDER BY name ASC", [target.id]);
       // (A supervisor reviewing her board still sees everything; only she is kept out of the supervisor layer.)
-      projRows = req.user.role === "admin" ? pr.rows.map(p => ({ ...p, supervisor_notes: "[]", sup_flag_at: null, sup_flag_text: null })) : pr.rows;
+      projRows = BOARD_ROLES.includes(req.user.role) ? pr.rows.map(p => ({ ...p, supervisor_notes: "[]", sup_flag_at: null, sup_flag_text: null })) : pr.rows;
     } else {
       projRows = (await pool.query("SELECT * FROM projects WHERE owner_id=$1 ORDER BY name ASC", [target.id])).rows;
     }
@@ -926,13 +964,39 @@ async function recordStatusChange(user, projectId, from, to) {
   return mutateJournal(projectId, list => { list.unshift({ date: new Date().toISOString(), text, system: true, kind: "status", by: who }); });
 }
 const isSupervisorOnOthers = (u, p) => u.role === "supervisor" && p.owner_id !== u.id;
-async function recordSupervisorEdit(user, projectId, changes) {
+// Anyone other than the project's holder who changes its critical dates, landlord's work or parties leaves a line in the journal.
+const isOtherEditor = (u, p) => ["supervisor", "admin", "attorney", "paralegal"].includes(u.role) && p.owner_id !== u.id;
+async function recordSupervisorEdit(user, projectId, changes, what = "this project") {
   if (!changes.length) return null;
   const who = user.name || user.username;
   return mutateJournal(projectId, list => {
-    list.unshift({ date: new Date().toISOString(), text: `${who} (Supervisor) edited this project: ${changes.join("; ")}`, system: true, kind: "edit", by: who });
+    list.unshift({ date: new Date().toISOString(), text: `${who} (${ROLE_LABEL[user.role] || "Supervisor"}) edited ${what}: ${changes.join("; ")}`, system: true, kind: "edit", by: who });
   });
 }
+// A short, readable list of what changed between two versions of a list of items with ids (critical dates, landlord's work).
+function describeListChanges(before, after, fields) {
+  const parse = (j) => { try { const a = typeof j === "string" ? JSON.parse(j || "[]") : j; return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+  const b = parse(before), a = parse(after), bm = new Map(b.map(x => [x.id, x])), am = new Map(a.map(x => [x.id, x]));
+  const q = (x) => `“${shortVal(x.label)}”`, out = [];
+  a.forEach(x => { if (!bm.has(x.id)) out.push(`added ${q(x)}`); });
+  b.forEach(x => { if (!am.has(x.id)) out.push(`removed ${q(x)}`); });
+  a.forEach(x => {
+    const o = bm.get(x.id); if (!o) return;
+    const ch = [];
+    for (const [k, label, fmt] of fields) {
+      const ov = fmt ? fmt(o) : o[k], nv = fmt ? fmt(x) : x[k];
+      if (String(ov == null ? "" : ov) === String(nv == null ? "" : nv)) continue;
+      if (k === "done") ch.push(nv ? "marked done" : "reopened");
+      else if (k === "files") ch.push(`files ${ov} → ${nv}`);
+      else ch.push(`${label} ${shortVal(ov)} → ${shortVal(nv)}`);
+    }
+    if (ch.length) out.push(`${q(x)} (${ch.join(", ")})`);
+  });
+  return out.length > 8 ? out.slice(0, 8).concat(`and ${out.length - 8} more`) : out;
+}
+const CRIT_DIFF_FIELDS = [["label", "name"], ["kind", "type"], ["date", "date"], ["base", "counted from", x => x.base], ["offset", "days"], ["unit", "unit"], ["done", "done"],
+  ["party", "responsible"], ["roll", "weekend rule"], ["group", "list"], ["note", "note"]];
+const LW_DIFF_FIELDS = [["label", "name"], ["note", "note"], ["date", "date"], ["done", "done"], ["files", "files", x => (x.files || []).length]];
 
 app.put("/api/projects/:id", requireAuth, projectAccess("edit"), async (req, res) => {
   const { name, address, prospect, type, sf, price_per_sf, status, notes, contacts, priority, files } = req.body;
@@ -1015,7 +1079,7 @@ function validDay(s) {
 }
 // Who may change a project's critical dates: its agent, the Owner, supervisors, and the Lease Admin while it is in Escrow.
 function canEditCritical(user, p) {
-  return canWriteProject(user, p) || user.role === "supervisor" || (user.role === "admin" && SHARED_STATUSES.includes(p.status));
+  return canWriteProject(user, p) || user.role === "supervisor" || (user.role === "admin" && SHARED_STATUSES.includes(p.status)) || (isLegal(user) && legalSees(p));
 }
 function cleanCriticalDates(raw) {
   if (!Array.isArray(raw) || raw.length > 80) return null;
@@ -1069,8 +1133,11 @@ app.put("/api/projects/:id/critical-dates", requireAuth, projectAccess("read"), 
   const json = cleanCriticalDates(req.body.dates);
   if (json === null) return res.status(400).json({ error: "Invalid critical dates" });
   try {
+    const old = isOtherEditor(req.user, req.project) ? (await pool.query("SELECT critical_dates FROM projects WHERE id=$1", [req.params.id])).rows[0] : null;
     await pool.query("UPDATE projects SET critical_dates=$1 WHERE id=$2", [json, req.params.id]);
-    res.json({ ok: true, critical_dates: json });
+    let notes = null;
+    if (old) { try { notes = await recordSupervisorEdit(req.user, req.params.id, describeListChanges(old.critical_dates, json, CRIT_DIFF_FIELDS), "the critical dates"); } catch (e) { console.error("journal log failed:", e.message); } }
+    res.json({ ok: true, critical_dates: json, ...(notes ? { notes: JSON.stringify(notes) } : {}) });
   } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
 });
 
@@ -1089,14 +1156,80 @@ app.put("/api/projects/:id/deal-info", requireAuth, projectAccess("read"), async
     return res.status(403).json({ error: "You don't have permission to change this project" });
   const json = JSON.stringify(cleanDealInfo(req.body.info));
   try {
+    const old = isOtherEditor(req.user, req.project) ? (await pool.query("SELECT deal_info FROM projects WHERE id=$1", [req.params.id])).rows[0] : null;
     await pool.query("UPDATE projects SET deal_info=$1 WHERE id=$2", [json, req.params.id]);
-    res.json({ ok: true, deal_info: json });
+    let notes = null;
+    if (old) {
+      let o = {}; try { o = JSON.parse(old.deal_info || "{}"); } catch (e) {}
+      const n = JSON.parse(json), names = { seller: "Seller", buyer: "Buyer", landlord: "Landlord", tenant: "Tenant", property: "Property", title_company: "Title company" };
+      const ch = Object.keys(names).filter(k => (o[k] || "") !== (n[k] || "")).map(k => `${names[k]} ${shortVal(o[k])} → ${shortVal(n[k])}`);
+      try { notes = await recordSupervisorEdit(req.user, req.params.id, ch, "the parties and property"); } catch (e) { console.error("journal log failed:", e.message); }
+    }
+    res.json({ ok: true, deal_info: json, ...(notes ? { notes: JSON.stringify(notes) } : {}) });
   } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
 });
 
 // ── Read a PSA and propose critical dates ─────────────────────────
 // The contract is sent to Claude, which answers with a list of dates and how they depend on each other.
 // Nothing is saved here: the person reviews the proposal on screen and confirms it.
+// ── Spreadsheets as input for the legal department's date list ────
+// An .xlsx file is a ZIP of XML parts. We turn every sheet into plain text (one row per line, cells joined by " | "),
+// converting date cells to YYYY-MM-DD, and hand that text to the reader. A .csv is already text.
+const XML_ENT = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" };
+const xmlText = (s) => String(s).replace(/<[^>]+>/g, "").replace(/&(?:amp|lt|gt|quot|apos);|&#(\d+);|&#x([0-9a-fA-F]+);/g,
+  (m, d, h) => d ? String.fromCodePoint(+d) : h ? String.fromCodePoint(parseInt(h, 16)) : XML_ENT[m]);
+const attrOf = (tag, name) => { const m = new RegExp("\\b" + name + '="([^"]*)"').exec(tag); return m ? m[1] : ""; };
+const BUILTIN_DATE_FMTS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+function excelSerialToText(n) {
+  const ms = Math.round(n * 86400000), d = new Date(Date.UTC(1899, 11, 30) + ms), iso = d.toISOString();
+  return (n % 1 === 0 || Math.abs(n % 1) < 1e-9) ? iso.slice(0, 10) : iso.slice(0, 16).replace("T", " ");
+}
+async function xlsxToText(buf) {
+  const zip = await require("jszip").loadAsync(buf);
+  const read = async (name) => { const f = zip.file(name); return f ? await f.async("string") : ""; };
+  const wb = await read("xl/workbook.xml");
+  if (!wb) throw new Error("Not a workbook");
+  const rels = await read("xl/_rels/workbook.xml.rels");
+  const relTarget = {}; (rels.match(/<Relationship\b[^>]*>/g) || []).forEach(t => { relTarget[attrOf(t, "Id")] = attrOf(t, "Target"); });
+  const shared = (await read("xl/sharedStrings.xml")).match(/<si\b[\s\S]*?<\/si>/g) || [];
+  const strings = shared.map(si => xmlText((si.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || []).join("")));
+  const styles = await read("xl/styles.xml");
+  const custom = {}; (styles.match(/<numFmt\b[^>]*>/g) || []).forEach(t => { custom[attrOf(t, "numFmtId")] = attrOf(t, "formatCode"); });
+  const xfs = ((styles.match(/<cellXfs\b[\s\S]*?<\/cellXfs>/) || [""])[0].match(/<xf\b[^>]*>/g) || []).map(t => +attrOf(t, "numFmtId") || 0);
+  const isDateStyle = (si) => {
+    const id = xfs[si]; if (id == null) return false;
+    if (BUILTIN_DATE_FMTS.has(id)) return true;
+    const code = custom[id]; if (!code) return false;
+    return /[dmyhs]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, ""));
+  };
+  const out = []; let cells = 0;
+  for (const sh of (wb.match(/<sheet\b[^>]*>/g) || []).slice(0, 12)) {
+    const name = xmlText(attrOf(sh, "name")), target = relTarget[attrOf(sh, "r:id")];
+    if (!target) continue;
+    const xml = await read("xl/" + target.replace(/^\/?(xl\/)?/, ""));
+    const lines = [];
+    for (const row of (xml.match(/<row\b[\s\S]*?<\/row>/g) || [])) {
+      const vals = [];
+      for (const c of (row.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || [])) {
+        if (++cells > 20000) break;
+        const head = /^<c\b[^>]*>/.exec(c)[0], t = attrOf(head, "t"), st = +attrOf(head, "s") || 0;
+        const v = (/<v>([\s\S]*?)<\/v>/.exec(c) || [])[1];
+        let text = "";
+        if (t === "s") text = strings[+v] || "";
+        else if (t === "inlineStr") text = xmlText((c.match(/<is\b[\s\S]*?<\/is>/) || [""])[0]);
+        else if (t === "b") text = v === "1" ? "TRUE" : "FALSE";
+        else if (v != null && v !== "") text = t === "str" || t === "e" ? xmlText(v) : (isDateStyle(st) && isFinite(+v) ? excelSerialToText(+v) : xmlText(v));
+        vals.push(text.replace(/\s+/g, " ").trim());
+      }
+      while (vals.length && !vals[vals.length - 1]) vals.pop();
+      if (vals.length) lines.push(vals.join(" | "));
+    }
+    if (lines.length) out.push("## Sheet: " + name + "\n" + lines.join("\n"));
+  }
+  return out.join("\n\n");
+}
+const looksLikeText = (buf) => !buf.subarray(0, 4096).includes(0);
+
 const uploadPsa = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_ATTACH_BYTES, files: 1 } }).single("file");
 const PSA_TOOL = {
   name: "record_critical_dates",
@@ -1254,9 +1387,16 @@ app.post("/api/projects/:id/extract-dates", requireAuth, projectAccess("read"), 
   uploadPsa(req, res, async (err) => {
     if (err) return res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "File too large (max 15 MB)" : err.message });
     const f = req.file; if (!f) return res.status(400).json({ error: "No file received" });
-    const type = detectFileType(f.buffer);
+    let type = detectFileType(f.buffer);
     const mode = req.body && ["list", "lease"].includes(req.body.mode) ? req.body.mode : "psa";
-    if (type !== "pdf" && type !== "docx") return res.status(400).json({ error: `Please upload the ${mode === "list" ? "list" : mode === "lease" ? "lease" : "PSA"} as a PDF or a Word .docx file` });
+    // The legal department's list may also be a spreadsheet (.xlsx) or a .csv export.
+    if (!type && mode === "list") {
+      if (f.buffer.length > 4 && f.buffer[0] === 0x50 && f.buffer[1] === 0x4b && f.buffer.includes("xl/workbook.xml")) type = "xlsx";
+      else if (/\.csv$/i.test(String(f.originalname || "")) && looksLikeText(f.buffer)) type = "csv";
+    }
+    if (type !== "pdf" && type !== "docx" && type !== "xlsx" && type !== "csv")
+      return res.status(400).json({ error: mode === "list" ? "Please upload the list as a PDF, a Word .docx file, an Excel .xlsx file or a .csv file" : `Please upload the ${mode === "lease" ? "lease" : "PSA"} as a PDF or a Word .docx file` });
+    if ((type === "xlsx" || type === "csv") && mode !== "list") return res.status(400).json({ error: "A spreadsheet can only be used for the legal department's date list" });
     const instructions = mode === "list" ? LIST_PROMPT : mode === "lease" ? LEASE_PROMPT : PSA_PROMPT;
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) return res.status(500).json({ error: "ANTHROPIC_API_KEY is not set on the server" });
@@ -1264,6 +1404,12 @@ app.post("/api/projects/:id/extract-dates", requireAuth, projectAccess("read"), 
       let content;
       if (type === "pdf") {
         content = [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.buffer.toString("base64") } }, { type: "text", text: instructions }];
+      } else if (type === "xlsx" || type === "csv") {
+        let text = "";
+        try { text = (type === "xlsx" ? await xlsxToText(f.buffer) : f.buffer.toString("utf8").replace(/^\uFEFF/, "")).trim(); }
+        catch (e) { return res.status(422).json({ error: "Could not open that spreadsheet. Save it again as .xlsx and retry." }); }
+        if (text.length < 20) return res.status(422).json({ error: "That spreadsheet has no readable cells" });
+        content = [{ type: "text", text: "<agreement>\n" + text.slice(0, 400000) + "\n</agreement>\n\n" + instructions }];
       } else {
         const text = (await require("mammoth").extractRawText({ buffer: f.buffer })).value.trim();
         if (text.length < 200) return res.status(422).json({ error: "Could not read any text from that Word file" });
@@ -1332,7 +1478,9 @@ app.put("/api/projects/:id/landlord-work", requireAuth, projectAccess("read"), a
     const keep = new Set(items.flatMap(i => i.files.map(f => f.key)));
     const gone = (Array.isArray(before) ? before : []).flatMap(i => (i && i.files) || []).map(f => f.key).filter(k => !keep.has(k) && KEY_RE.test(k));
     if (r2Enabled) await Promise.all(gone.map(k => r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: k })).catch(e => console.error("R2 delete failed:", e))));
-    res.json({ ok: true, landlord_work: json });
+    let notes = null;
+    if (isOtherEditor(req.user, req.project)) { try { notes = await recordSupervisorEdit(req.user, req.params.id, describeListChanges(before, items, LW_DIFF_FIELDS), "the landlord's work"); } catch (e) { console.error("journal log failed:", e.message); } }
+    res.json({ ok: true, landlord_work: json, ...(notes ? { notes: JSON.stringify(notes) } : {}) });
   } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
 });
 
@@ -1379,7 +1527,7 @@ app.post("/api/projects/reassign", requireAuth, requireRole("owner", "supervisor
   try {
     const to = await client.query("SELECT id, active, role FROM users WHERE id=$1", [toId]);
     if (!to.rows.length || to.rows[0].active === false) return res.status(400).json({ error: "Choose an active user" });
-    if (to.rows[0].role === "admin") return res.status(400).json({ error: "A Lease Admin can't hold projects. Assign her a task instead." });
+    if (BOARD_ROLES.includes(to.rows[0].role)) return res.status(400).json({ error: to.rows[0].role === "admin" ? "A Lease Admin can't hold projects. Assign her a task instead." : "The legal department can't hold projects. They see every project in Escrow or at Lease executed already." });
     await client.query("BEGIN");
     let moved = 0, tasksMoved = 0;
     for (const pid of ids) {
@@ -1610,7 +1758,7 @@ app.post("/api/projects/:id/journal", requireAuth, projectAccess("read"), async 
   try {
     const entry = { date: new Date().toISOString(), text };
     if (clean.length) entry.attachments = clean;
-    if (req.user.role === "admin") entry.by = ROLE_LABEL.admin;
+    if (BOARD_ROLES.includes(req.user.role)) entry.by = ROLE_LABEL[req.user.role];
     const list = await mutateJournal(req.params.id, l => { l.unshift(entry); });
     res.json({ ok: true, notes: JSON.stringify(list) });
   } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
@@ -1669,10 +1817,10 @@ app.get("/api/team/overview", requireAuth, supervisorsOnly, async (req, res) => 
 //   mode "journal": attaching a file to a journal note. A Lease Admin may do this on a project she has a task on.
 async function checkFileAccess(user, projectId, mode) {
   const p = await getProjectOwner(projectId);
-  if (!p) return user.role === "admin" ? { ok: false, status: 404, error: "File not found" } : { ok: true };
+  if (!p) return BOARD_ROLES.includes(user.role) ? { ok: false, status: 404, error: "File not found" } : { ok: true };
   if (!(await canReadProjectDb(user, p))) return { ok: false, status: 404, error: "File not found" };
   if (mode === "work") return canEditCritical(user, p) ? { ok: true } : { ok: false, status: 403, error: "You don't have permission to change this project" };
-  if (mode === "journal" && user.role === "admin") return { ok: true };
+  if (mode === "journal" && BOARD_ROLES.includes(user.role)) return { ok: true };
   if ((mode === "write" || mode === "journal") && !canEditProject(user, p)) return { ok: false, status: 403, error: "You don't have permission to change this project" };
   return { ok: true };
 }
