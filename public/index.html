@@ -3454,7 +3454,7 @@ function platInner(p){
   return `<div style="display:flex;align-items:center;gap:8px;"><span style="${lab}">Plat status</span><span style="flex:1;"></span><span style="font-size:10px;color:var(--muted);">checked ${when}${refresh}</span></div>
     <div id="crPlatHeadline" style="font-size:13px;font-weight:700;color:${platTone(d.tone)};margin-top:2px;"><i class="ti ti-map-2"></i> ${escapeHtml(d.headline)}</div>
     <div id="crPlatToggle" role="button" tabindex="0" onclick="platToggle()" style="font-size:11px;font-weight:600;color:var(--muted);cursor:pointer;margin-top:4px;">${platDetailsOpen?"&#9650; Hide details":"&#9660; Details ("+d.cases.length+" case"+(d.cases.length!==1?"s":"")+")"}</div>
-    <div id="crPlatDetails" style="display:${platDetailsOpen?"flex":"none"};flex-direction:column;gap:6px;margin-top:6px;">${cases}<div style="font-size:10px;color:var(--muted);">From the <a href="${escapeHtml(d.sheetUrl||"#")}" target="_blank" rel="noopener" style="color:inherit;">city's plat tracking sheet</a>.</div></div>`;
+    <div id="crPlatDetails" style="display:${platDetailsOpen?"flex":"none"};flex-direction:column;gap:6px;margin-top:6px;">${cases}${d.recordedNote?`<div id="crPlatNote" style="font-size:11px;color:#b26a00;"><i class="ti ti-alert-triangle"></i> ${escapeHtml(d.recordedNote)}</div>`:""}<div style="font-size:10px;color:var(--muted);">From the <a href="${escapeHtml(d.sheetUrl||"#")}" target="_blank" rel="noopener" style="color:inherit;">city's plat tracking sheet</a>.</div></div>`;
 }
 function platToggle(){
   platDetailsOpen = !platDetailsOpen;
@@ -3469,6 +3469,11 @@ async function platLoad(p, force){
     const d = await apiFetch("/api/projects/"+p.id+"/plat-status"+(force?"?refresh=1":""));
     platCache[p.id] = { name, t: Date.now(), data: d && d.hasName===false ? { ok:false, error:"No plat name entered" } : (d||{ok:false}) };
   }catch(e){ platCache[p.id] = { name, t: Date.now(), data:{ ok:false, error:"The plat sheet could not be reached right now" } }; }
+  const dd = platCache[p.id].data;
+  if(dd && dd.synced){                                       // the server copied the city's recorded date onto the dates list
+    p.critical_dates = dd.critical_dates; if(dd.notes) crTakeNotes(p, dd.notes);
+    if(currentProject() && currentProject().id===p.id){ renderCriticalPanel(p); return; }
+  }
   const cur = currentProject(), el = document.getElementById("crPlat");
   if(cur && cur.id===p.id && el) el.innerHTML = platInner(cur);
 }
@@ -3554,7 +3559,8 @@ async function crReviewAccept(replace){
     ok = await lwApply(list=>replace ? addedWork : list.concat(addedWork));
   }
   if(ok){
-    const found = crReview.parties||{}, cur = currentProject();
+    const found = { ...(crReview.parties||{}) }, cur = currentProject();
+    if(cur && !["Sale","Purchase"].includes(cur.type)) delete found.plat_name;          // plats belong to sales and purchases only
     if(cur && Object.keys(found).length){                              // fill in the parties and property; only blanks unless replacing
       const info = { ...dealInfoOf(cur) };
       Object.keys(found).forEach(k=>{ if(found[k] && (replace || !(info[k]||"").trim())) info[k] = found[k]; });
@@ -3581,7 +3587,7 @@ function crReviewHtml(by){
   return `<div id="crReview" style="border:1px solid #ef6c00;border-radius:8px;padding:12px 14px;margin:0 0 12px;background:var(--card);">
     <div style="font-size:12px;font-weight:700;color:var(--ink);"><i class="ti ti-file-search"></i> ${r.items.length} date${r.items.length===1?"":"s"}${(r.work||[]).length?` and ${r.work.length} landlord's work item${r.work.length===1?"":"s"}`:""} found in ${escapeHtml(r.fileName)} <span style="font-weight:600;color:var(--muted);">(${r.mode==="list"?"date list":r.mode==="lease"?"lease":"PSA"})</span></div>
     ${r.summary?`<div style="font-size:11px;color:var(--text2);margin:4px 0;">${escapeHtml(r.summary)}</div>`:""}
-    ${(()=>{ const f=r.parties||{}, ks=Object.keys(f).filter(k=>f[k]); const names={seller:"Seller",buyer:"Buyer",landlord:"Landlord",tenant:"Tenant",property:"Property",title_company:"Title company"}; return ks.length?`<div id="crRevParties" style="font-size:11px;color:var(--text2);margin:2px 0 6px;"><b>Parties found:</b> ${ks.map(k=>`${names[k]||k}: ${escapeHtml(f[k])}`).join(" · ")}</div>`:""; })()}
+    ${(()=>{ const f=r.parties||{}, ks=Object.keys(f).filter(k=>f[k]); const names={seller:"Seller",buyer:"Buyer",landlord:"Landlord",tenant:"Tenant",property:"Property",title_company:"Title company",plat_name:"Plat name"}; return ks.length?`<div id="crRevParties" style="font-size:11px;color:var(--text2);margin:2px 0 6px;"><b>Parties found:</b> ${ks.map(k=>`${names[k]||k}: ${escapeHtml(f[k])}`).join(" · ")}</div>`:""; })()}
     <div style="font-size:11px;color:#b26a00;margin:4px 0 6px;font-weight:600;">Read before adding: check each date against the ${crReview.mode==="list"?"list":crReview.mode==="lease"?"lease":"contract"}. Dates shown as — need a date once the milestone happens.</div>
     ${r.items.length?rows:""}
     ${workRows?`<div style="font-size:11px;font-weight:700;color:#00897b;letter-spacing:.06em;text-transform:uppercase;margin:12px 0 2px;"><i class="ti ti-hammer"></i> Landlord's work</div>${workRows}`:""}
