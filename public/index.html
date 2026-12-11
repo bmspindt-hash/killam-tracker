@@ -3387,11 +3387,11 @@ function dealInfoOf(p){ try{ const o=JSON.parse(p.deal_info||"{}"); return o&&ty
 function dealInfoFields(p){
   return dealGroupOf(p)==="lease"
     ? [["landlord","Landlord"],["tenant","Tenant"],["property","Property"]]
-    : [["seller","Seller"],["buyer","Buyer"],["property","Property"],["title_company","Title company"]];
+    : [["seller","Seller"],["buyer","Buyer"],["property","Property"],["title_company","Title company"]].concat(["Sale","Purchase"].includes(p.type) ? [["plat_name","Plat name"]] : []);
 }
 function dealInfoValues(p){
   const info = dealInfoOf(p);
-  return dealInfoFields(p).map(([k,l])=>({ key:k, label:l, value: info[k] || (k==="property" ? (p.address||"") : "") }));
+  return dealInfoFields(p).map(([k,l])=>({ key:k, label:l, value: info[k] || (k==="property" ? (p.address||"") : ""), url: k==="plat_name" ? (info.plat_url||"") : "" }));
 }
 let crDealEditing = false;
 function crDealEdit(){ crDealEditing = true; crCollapsed = false; const p=currentProject(); if(p) renderCriticalPanel(p); }
@@ -3406,6 +3406,7 @@ async function crDealPersist(p, info){
 async function crDealSave(){
   const p = currentProject(); if(!p) return;
   const info = { ...dealInfoOf(p) };
+  delete info.plat_url;                                      // the link is worked out again from what was typed
   dealInfoFields(p).forEach(([k])=>{ const el=document.getElementById("crdi_"+k); if(el) info[k] = el.value; });
   if(await crDealPersist(p, info)){ crDealEditing = false; renderCriticalPanel(p); }
 }
@@ -3416,15 +3417,60 @@ function dealInfoHtml(p, can){
     const info = dealInfoOf(p);
     return `<div id="crDeal" style="padding:0 0 10px;margin-bottom:6px;border-bottom:1px solid var(--border);">
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 14px;">
-        ${vals.map(v=>`<div><div style="${lab}">${v.label}</div><input id="crdi_${v.key}" maxlength="${v.key==="property"?200:120}" value="${escapeHtml(info[v.key]||"")}" placeholder="${v.key==="property"&&p.address?escapeHtml(p.address):""}" style="${inp}"></div>`).join("")}
+        ${vals.map(v=>`<div><div style="${lab}">${v.label}</div><input id="crdi_${v.key}" maxlength="${v.key==="plat_name"?1000:v.key==="property"?200:120}" value="${escapeHtml(v.key==="plat_name"&&info.plat_url&&info.plat_name?"["+info.plat_name+"]("+info.plat_url+")":(info[v.key]||""))}" placeholder="${v.key==="property"&&p.address?escapeHtml(p.address):v.key==="plat_name"?"Plat name (you can paste it with its link)":""}" style="${inp}"></div>`).join("")}
       </div>
       <div style="display:flex;gap:8px;margin-top:8px;"><button type="button" id="crDealSave" class="btn-gold" style="padding:4px 14px;font-size:10px;" onclick="crDealSave()">Save</button><button type="button" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crDealCancel()">Cancel</button></div></div>`;
   }
   return `<div id="crDeal" style="padding:0 0 10px;margin-bottom:6px;border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:flex-start;">
     <div style="flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 14px;">
-      ${vals.map(v=>`<div class="crDealItem" data-key="${v.key}"><div style="${lab}">${v.label}</div><div style="font-size:12px;font-weight:600;color:var(--text);overflow-wrap:anywhere;">${v.value?escapeHtml(v.value):'<span style="color:var(--muted);font-weight:400;">Not entered</span>'}</div></div>`).join("")}
+      ${vals.map(v=>`<div class="crDealItem" data-key="${v.key}"><div style="${lab}">${v.label}</div><div style="font-size:12px;font-weight:600;color:var(--text);overflow-wrap:anywhere;">${v.value?(v.url&&/^https?:\/\//i.test(v.url)?`<a href="${escapeHtml(v.url)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline;">${escapeHtml(v.value)}</a>`:escapeHtml(v.value)):'<span style="color:var(--muted);font-weight:400;">Not entered</span>'}</div></div>`).join("")}
     </div>
     ${can?`<i class="ti ti-pencil" id="crDealEditBtn" title="Edit parties and property" onclick="crDealEdit()" style="cursor:pointer;color:var(--muted);font-size:14px;"></i>`:""}</div>`;
+}
+
+// ── Plat status (from the city's plat tracking sheet, read by the server) ─────
+const platCache = {};            // project id -> { name, t, data }
+let platDetailsOpen = false;
+function platCardHtml(p){
+  if(!["Sale","Purchase"].includes(p.type) || !dealInfoOf(p).plat_name || crDealEditing) return "";
+  return `<div id="crPlat" style="padding:0 0 10px;margin-bottom:6px;border-bottom:1px solid var(--border);">${platInner(p)}</div>`;
+}
+function platTone(t){ return t==="good" ? "#2e7d32" : t==="bad" ? "#c62828" : "#b26a00"; }
+function platInner(p){
+  const hit = platCache[p.id], lab = "font-size:9px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);";
+  const d = hit && hit.name===dealInfoOf(p).plat_name ? hit.data : null;
+  if(!d) return `<div style="${lab}">Plat status</div><div style="font-size:12px;color:var(--muted);margin-top:2px;">Checking the city's plat sheet…</div>`;
+  const refresh = `<span id="crPlatRefresh" title="Check the sheet again" onclick="platLoad(currentProject(),true)" style="cursor:pointer;color:var(--muted);font-size:11px;margin-left:10px;"><i class="ti ti-refresh"></i> Refresh</span>`;
+  if(!d.ok) return `<div style="${lab}">Plat status</div><div style="font-size:12px;color:#b26a00;margin-top:2px;"><i class="ti ti-alert-triangle"></i> ${escapeHtml(d.error||"Could not check the plat sheet")}${refresh}</div>`;
+  if(!d.found) return `<div style="${lab}">Plat status</div><div id="crPlatHeadline" style="font-size:12px;font-weight:600;color:var(--text);margin-top:2px;">Not on the city's plat sheet yet<span style="font-weight:400;color:var(--muted);"> · looked for "${escapeHtml(d.name)}"</span>${refresh}</div>`;
+  const f = (label,v)=>v?`<div><span style="color:var(--muted);">${label}</span> ${escapeHtml(v)}</div>`:"";
+  const cases = d.cases.map(c=>`<div class="crPlatCase" style="border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:11px;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:3px 14px;">
+      <div style="grid-column:1/-1;font-weight:700;color:var(--text);">${escapeHtml(c.caseNumber)} · ${escapeHtml(c.caseType)} <span style="color:${platTone(c.stage.tone)};font-weight:600;">· ${escapeHtml(c.stage.text)}</span></div>
+      ${f("Applicant",c.applicant)}${f("Location",c.location)}${f("Council district",c.district)}${f("Submitted",c.submitted)}${f("Planner",c.planner)}
+      ${f("Application complete",c.complete)}${f("Director reviewed",c.reviewed)}${f("Applicant notified",c.notified)}${f("What's missing",c.missing)}
+      ${f("Planning Commission date",c.pcDate)}${f("Planning Commission action",c.pcAction)}${f("Mylar from engineering",c.mylar)}${f("Plat recorded",c.recorded)}${f("Volume and page",c.volume)}
+    </div>`).join("");
+  const when = d.checkedAt ? new Date(d.checkedAt).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}) : "";
+  return `<div style="display:flex;align-items:center;gap:8px;"><span style="${lab}">Plat status</span><span style="flex:1;"></span><span style="font-size:10px;color:var(--muted);">checked ${when}${refresh}</span></div>
+    <div id="crPlatHeadline" style="font-size:13px;font-weight:700;color:${platTone(d.tone)};margin-top:2px;"><i class="ti ti-map-2"></i> ${escapeHtml(d.headline)}</div>
+    <div id="crPlatToggle" role="button" tabindex="0" onclick="platToggle()" style="font-size:11px;font-weight:600;color:var(--muted);cursor:pointer;margin-top:4px;">${platDetailsOpen?"&#9650; Hide details":"&#9660; Details ("+d.cases.length+" case"+(d.cases.length!==1?"s":"")+")"}</div>
+    <div id="crPlatDetails" style="display:${platDetailsOpen?"flex":"none"};flex-direction:column;gap:6px;margin-top:6px;">${cases}<div style="font-size:10px;color:var(--muted);">From the <a href="${escapeHtml(d.sheetUrl||"#")}" target="_blank" rel="noopener" style="color:inherit;">city's plat tracking sheet</a>.</div></div>`;
+}
+function platToggle(){
+  platDetailsOpen = !platDetailsOpen;
+  const p = currentProject(), el = document.getElementById("crPlat"); if(p && el) el.innerHTML = platInner(p);
+}
+async function platLoad(p, force){
+  if(!p || !["Sale","Purchase"].includes(p.type)) return;
+  const name = dealInfoOf(p).plat_name; if(!name) return;
+  const hit = platCache[p.id];
+  if(!force && hit && hit.name===name && Date.now()-hit.t < 5*60*1000) return;
+  try{
+    const d = await apiFetch("/api/projects/"+p.id+"/plat-status"+(force?"?refresh=1":""));
+    platCache[p.id] = { name, t: Date.now(), data: d && d.hasName===false ? { ok:false, error:"No plat name entered" } : (d||{ok:false}) };
+  }catch(e){ platCache[p.id] = { name, t: Date.now(), data:{ ok:false, error:"The plat sheet could not be reached right now" } }; }
+  const cur = currentProject(), el = document.getElementById("crPlat");
+  if(cur && cur.id===p.id && el) el.innerHTML = platInner(cur);
 }
 
 let crEditing = null, crCollapsed = false, crProjId = null;
@@ -3691,8 +3737,9 @@ function renderCriticalPanel(p){
       <div style="font-size:11px;font-weight:700;color:${accent};letter-spacing:.08em;text-transform:uppercase;flex:1;"><i class="ti ti-calendar-event"></i> Critical dates${collapsed?` <span style="font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted);margin-left:6px;">${summary}</span>`:""}</div>
       <span style="font-size:11px;color:${accent};font-weight:600;white-space:nowrap;">${collapsed?"&#9660; Expand":"&#9650; Collapse"}</span>
     </div>
-    ${collapsed?"":`<div id="crBody">${dealInfoHtml(p,can)}${crReview&&can?crReviewHtml():""}${rows&&!crEditing?`<div class="crColHead" style="display:flex;gap:10px;padding:0 0 4px;border-bottom:1px solid var(--border);font-size:9px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);"><span style="width:13px;flex:none;"></span><span style="flex:1;">Item</span><span style="width:96px;flex:none;">Responsible</span><span style="width:132px;flex:none;text-align:right;">Due</span>${can?'<span style="width:34px;flex:none;"></span>':""}</div>`:""}${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?` Add one below, or use ${dealGroupOf(p)==="lease"?"Read lease":"Read PSA"} or Read date list to pull them from a document.`:""}</div>`}${adder}${list.length?`<div style="padding-top:${can?6:10}px;"><button type="button" id="crPdfBtn" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crDownloadPdf()"><i class="ti ti-file-download"></i> Download PDF</button></div>`:""}</div>`}
+    ${collapsed?"":`<div id="crBody">${dealInfoHtml(p,can)}${platCardHtml(p)}${crReview&&can?crReviewHtml():""}${rows&&!crEditing?`<div class="crColHead" style="display:flex;gap:10px;padding:0 0 4px;border-bottom:1px solid var(--border);font-size:9px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);"><span style="width:13px;flex:none;"></span><span style="flex:1;">Item</span><span style="width:96px;flex:none;">Responsible</span><span style="width:132px;flex:none;text-align:right;">Due</span>${can?'<span style="width:34px;flex:none;"></span>':""}</div>`:""}${rows || `<div style="font-size:12px;color:var(--muted);padding:6px 0;">No critical dates yet.${can?` Add one below, or use ${dealGroupOf(p)==="lease"?"Read lease":"Read PSA"} or Read date list to pull them from a document.`:""}</div>`}${adder}${list.length?`<div style="padding-top:${can?6:10}px;"><button type="button" id="crPdfBtn" class="btn-ghost" style="padding:4px 14px;font-size:10px;color:var(--ink);border-color:var(--border);" onclick="crDownloadPdf()"><i class="ti ti-file-download"></i> Download PDF</button></div>`:""}</div>`}
   </div>`;
+  if(!collapsed) platLoad(p);
 }
 
 // ── Critical dates as a PDF ────────────────────────────────────
@@ -3747,9 +3794,11 @@ function critPdfBytes(p){
       text(M,y-9,"Prepared "+critNiceDate(todayStr()),9,false,0.4); y -= 18;
       y -= 2; rule(y,0.8); y -= 8;
       dealInfoValues(p).forEach(v=>{
-        const lines = pdfWrap(v.value||"Not entered",10,PW-2*M-92,true);
+        let val = v.value;
+        if(v.key==="plat_name" && val){ const h = platCache[p.id]; if(h && h.data && h.data.headline) val += " (" + h.data.headline + ")"; }
+        const lines = pdfWrap(val||"Not entered",10,PW-2*M-92,true);
         text(M,y-10,v.label.toUpperCase(),7.5,true,0.45);
-        lines.forEach((l,i)=>text(M+92,y-10-i*12,l,10,!!v.value,v.value?0.1:0.5));
+        lines.forEach((l,i)=>text(M+92,y-10-i*12,l,10,!!val,val?0.1:0.5));
         y -= Math.max(14, lines.length*12+3);
       });
       y -= 4; rule(y,0.8); y -= 12;
