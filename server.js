@@ -385,7 +385,7 @@ async function canReadProjectDb(u, p) {
 }
 
 async function getProjectOwner(projectId) {
-  const r = await pool.query("SELECT id, owner_id, status, critical_dates FROM projects WHERE id=$1", [projectId]);
+  const r = await pool.query("SELECT id, owner_id, status, critical_dates, deal_info FROM projects WHERE id=$1", [projectId]);
   return r.rows[0] || null;
 }
 
@@ -1142,15 +1142,108 @@ app.put("/api/projects/:id/critical-dates", requireAuth, projectAccess("read"), 
 });
 
 // The parties and property shown at the top of the critical dates list. Same people who may change the dates may change these.
-const DEAL_INFO_KEYS = { seller: 120, buyer: 120, landlord: 120, tenant: 120, property: 200, title_company: 120 };
+const DEAL_INFO_KEYS = { seller: 120, buyer: 120, landlord: 120, tenant: 120, property: 200, title_company: 120, plat_name: 250 };
 function cleanDealInfo(raw) {
   const src = raw && typeof raw === "object" ? raw : {}, out = {};
   for (const k of Object.keys(DEAL_INFO_KEYS)) {
-    const v = String(src[k] == null ? "" : src[k]).replace(/\s+/g, " ").trim().slice(0, DEAL_INFO_KEYS[k]);
+    const v = String(src[k] == null ? "" : src[k]).replace(/\s+/g, " ").trim().slice(0, k === "plat_name" ? 1000 : DEAL_INFO_KEYS[k]);
     if (v) out[k] = v;
+  }
+  // The plat name may be pasted as a link, "[Replat of ...](https://...)": keep the name and remember where it points.
+  if (out.plat_name) {
+    const m = /^\[(.+)\]\((https?:\/\/[^)\s]+)\)[\s,.;]*$/.exec(out.plat_name);
+    if (m) { out.plat_name = m[1]; out.plat_url = m[2].slice(0, 600); }
+    else if (src.plat_url && /^https?:\/\//i.test(String(src.plat_url))) out.plat_url = String(src.plat_url).slice(0, 600);
+    out.plat_name = out.plat_name.replace(/[\s,.;]+$/, "").slice(0, DEAL_INFO_KEYS.plat_name);
   }
   return out;
 }
+
+// ── Plat status, read from the city's plat tracking sheet ────────────
+// The sheet is shared "anyone with the link can view", so Google serves it as CSV without signing in. PLAT_SHEET_URL
+// can point somewhere else. The sheet is read at most once every 10 minutes however many people look.
+const PLAT_SHEET_URL = process.env.PLAT_SHEET_URL || "https://docs.google.com/spreadsheets/d/15wWyEGnorxwdftkB7Qw1ucIeMZGyNf3s7J0I76az7BY/export?format=csv&gid=1524462433";
+const PLAT_SHEET_VIEW = "https://docs.google.com/spreadsheets/d/15wWyEGnorxwdftkB7Qw1ucIeMZGyNf3s7J0I76az7BY/edit?gid=1524462433";
+function parseCsv(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += ch;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+const PLAT_COLS = {                       // our name for it → words in the sheet's header (first match from the left wins)
+  caseNumber: "case number", caseType: "case type", plat: "plat name", applicant: "applicant name", location: "property address",
+  district: "council district", submitted: "submittal date", planner: "planner assigned", complete: "application complete",
+  reviewed: "director reviewed", missing: "what's missing", notified: "applicant notified", pcDate: "planning commission date",
+  pcAction: "planning commission action", mylar: "mylar from engineering", recorded: "plat recorded date", volume: "plat volume"
+};
+function platRecordsFromCsv(text) {
+  const rows = parseCsv(text);
+  const hi = rows.findIndex(r => r.some(c => /^plat name$/i.test(c.trim())) && r.some(c => /case number/i.test(c)));
+  if (hi < 0) throw new Error("The plat sheet's header row was not found");
+  const head = rows[hi].map(c => c.trim().toLowerCase().replace(/\s+/g, " "));
+  const idx = {}; for (const [k, w] of Object.entries(PLAT_COLS)) idx[k] = head.findIndex(h => h.includes(w));
+  const out = [];
+  for (const r of rows.slice(hi + 1)) {
+    const rec = {}; for (const k of Object.keys(idx)) rec[k] = idx[k] >= 0 ? String(r[idx[k]] || "").replace(/\s+/g, " ").trim() : "";
+    if (rec.plat) out.push(rec);
+  }
+  return out;
+}
+const PLAT_WORDS = { lt: "lot", lts: "lots", blk: "block", blks: "blocks", subd: "subdivision", ph: "phase", sec: "section", addn: "addition", add: "addition" };
+const platKey = (name) => String(name || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().split(" ").map(w => PLAT_WORDS[w] || w).join(" ");
+function platStage(c) {
+  const d = (v) => v ? ` ${v}` : "";
+  if (c.recorded) return { rank: 6, text: `Recorded${d(c.recorded)}${c.volume ? ` (${c.volume})` : ""}`, tone: "good" };
+  if (c.mylar) return { rank: 5, text: `Mylar received${d(c.mylar)}, waiting to be recorded`, tone: "good" };
+  if (/approv/i.test(c.pcAction)) return { rank: 4, text: `Approved by the Planning Commission${d(c.pcDate)}, not yet recorded`, tone: "good" };
+  if (c.pcAction) return { rank: 3, text: `Planning Commission: ${c.pcAction}${d(c.pcDate)}`, tone: /den|withdr/i.test(c.pcAction) ? "bad" : "wait" };
+  if (c.pcDate) return { rank: 3, text: `On the Planning Commission agenda${d(c.pcDate)}`, tone: "wait" };
+  if (c.complete) return { rank: 2, text: `Application complete${d(c.complete)}, in staff review`, tone: "wait" };
+  return { rank: 1, text: `Submitted${d(c.submitted)}, waiting on completeness review${c.missing ? ` (missing: ${c.missing})` : ""}`, tone: "wait" };
+}
+function platSummary(name, records) {
+  const k = platKey(name);
+  let hits = records.filter(r => platKey(r.plat) === k);
+  if (!hits.length && k.length >= 12) hits = records.filter(r => { const o = platKey(r.plat); return o.includes(k) || k.includes(o); });
+  if (!hits.length) return { found: false };
+  const typeRank = (t) => /final/i.test(t) ? 2 : /prelim/i.test(t) ? 1 : 0;
+  const cases = hits.map(c => ({ ...c, stage: platStage(c) }))
+    .sort((a, b) => b.stage.rank - a.stage.rank || typeRank(b.caseType) - typeRank(a.caseType));
+  const best = cases[0];
+  return { found: true, headline: `${best.caseType ? best.caseType + " plat: " : ""}${best.stage.text}`, tone: best.stage.tone, rank: best.stage.rank, cases };
+}
+const platCache = { at: 0, records: null, inflight: null };
+async function loadPlatRecords(force) {
+  if (!force && platCache.records && Date.now() - platCache.at < 10 * 60 * 1000) return platCache.records;
+  if (platCache.inflight) return platCache.inflight;
+  platCache.inflight = (async () => {
+    const res = await fetch(PLAT_SHEET_URL, { redirect: "follow", signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(res.status === 401 || res.status === 403 || res.status === 404 ? "The plat sheet is not shared for viewing by link" : "The plat sheet could not be read (" + res.status + ")");
+    const text = await res.text();
+    if (/^\s*<(!doctype|html)/i.test(text)) throw new Error("The plat sheet is not shared for viewing by link");
+    platCache.records = platRecordsFromCsv(text); platCache.at = Date.now();
+    return platCache.records;
+  })();
+  try { return await platCache.inflight; } finally { platCache.inflight = null; }
+}
+app.get("/api/projects/:id/plat-status", requireAuth, projectAccess("read"), async (req, res) => {
+  let info = {}; try { info = JSON.parse(req.project.deal_info || "{}"); } catch (e) {}
+  if (!info.plat_name) return res.json({ ok: true, hasName: false });
+  try {
+    const sum = platSummary(info.plat_name, await loadPlatRecords(req.query.refresh === "1" && Date.now() - platCache.at > 30000));
+    res.json({ ok: true, hasName: true, name: info.plat_name, url: info.plat_url || "", sheetUrl: PLAT_SHEET_VIEW, checkedAt: new Date(platCache.at || Date.now()).toISOString(), ...sum });
+  } catch (e) {
+    console.error("plat sheet:", e.message);
+    res.json({ ok: false, hasName: true, name: info.plat_name, url: info.plat_url || "", sheetUrl: PLAT_SHEET_VIEW, error: /not shared|header|could not be read/.test(e.message) ? e.message : "The plat sheet could not be reached right now" });
+  }
+});
 app.put("/api/projects/:id/deal-info", requireAuth, projectAccess("read"), async (req, res) => {
   if (!canEditCritical(req.user, req.project))
     return res.status(403).json({ error: "You don't have permission to change this project" });
@@ -1161,7 +1254,7 @@ app.put("/api/projects/:id/deal-info", requireAuth, projectAccess("read"), async
     let notes = null;
     if (old) {
       let o = {}; try { o = JSON.parse(old.deal_info || "{}"); } catch (e) {}
-      const n = JSON.parse(json), names = { seller: "Seller", buyer: "Buyer", landlord: "Landlord", tenant: "Tenant", property: "Property", title_company: "Title company" };
+      const n = JSON.parse(json), names = { seller: "Seller", buyer: "Buyer", landlord: "Landlord", tenant: "Tenant", property: "Property", title_company: "Title company", plat_name: "Plat name" };
       const ch = Object.keys(names).filter(k => (o[k] || "") !== (n[k] || "")).map(k => `${names[k]} ${shortVal(o[k])} → ${shortVal(n[k])}`);
       try { notes = await recordSupervisorEdit(req.user, req.params.id, ch, "the parties and property"); } catch (e) { console.error("journal log failed:", e.message); }
     }
