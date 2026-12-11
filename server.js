@@ -19,8 +19,14 @@ const JWT_SECRET = process.env.JWT_SECRET || "killam-dev-secret-change-in-produc
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: { rejectUnauthorized: false }
+  ssl: { rejectUnauthorized: false },
+  keepAlive: true,
+  connectionTimeoutMillis: 10000
 });
+// A dropped idle database connection (Postgres restarting, Railway network blip) must not take the whole app down.
+pool.on("error", (e) => console.error("Postgres pool error (ignored):", e.message));
+process.on("unhandledRejection", (e) => console.error("Unhandled rejection:", e && e.stack || e));
+process.on("uncaughtException", (e) => console.error("Uncaught exception:", e && e.stack || e));
 
 
 // ── Cloudflare R2 (S3-compatible) file storage ─────────────────
@@ -2104,4 +2110,4 @@ app.get("*", (req, res) => {
 
 initDB().then(() => {
   app.listen(PORT, () => console.log(`Killam Tracker running on port ${PORT}`));
-}).catch(err => { console.error("DB init failed:", err); process.exit(1); });
+}).catch(err => { console.error("DB init failed:", err.message || err, "| DATABASE_URL set:", !!process.env.DATABASE_URL); process.exit(1); });
