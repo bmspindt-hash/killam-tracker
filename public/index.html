@@ -1420,7 +1420,20 @@ function renderProjectBoard(){
     closedPanel.style.display = "block";
     closedGrid.innerHTML = "";
     document.getElementById("closedProjectCount").textContent = closedProjects.length+" project"+(closedProjects.length!==1?"s":"");
-    fillGrouped(closedGrid, closedProjects, buildCard, !filter);
+    // Closed deals (a delivered lease counts as one) come first, then Completed and Dead underneath.
+    const tiers = [
+      { id:"closed", label:"Closed", items: closedProjects.filter(p=>p.status==="Closed" || p.status==="Delivered") },
+      { id:"done",   label:"Completed / Dead", items: closedProjects.filter(p=>p.status!=="Closed" && p.status!=="Delivered") }
+    ];
+    tiers.forEach(t=>{
+      if(!t.items.length) return;
+      const h = document.createElement("div");
+      h.className = "closedTier"; h.dataset.tier = t.id;
+      h.style.cssText = "grid-column:1/-1;display:flex;align-items:baseline;gap:8px;margin:10px 0 0;padding-bottom:4px;border-bottom:1px solid var(--border);";
+      h.innerHTML = `<span style="font-size:12px;font-weight:700;color:var(--ink);letter-spacing:.03em;">${t.label}</span><span style="font-size:11px;color:var(--muted);">${t.items.length}</span>`;
+      closedGrid.appendChild(h);
+      fillGrouped(closedGrid, t.items, buildCard, !filter);
+    });
   } else {
     closedPanel.style.display = "none";
   }
