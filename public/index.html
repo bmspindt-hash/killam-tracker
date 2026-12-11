@@ -117,9 +117,6 @@ select{cursor:pointer;}
   font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;}
 .week-gap td{padding:6px;}
 .empty-msg{color:var(--muted);font-size:13px;padding:16px 4px;}
-#archSecHdr{background:var(--navy);color:#fff;padding:14px 20px;border-radius:4px;
-  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:8px;}
-#archSecHdr h3{color:#fff;font-weight:500;font-size:16px;}
 #toast{position:fixed;bottom:24px;right:24px;background:var(--navy);color:#fff;
   padding:12px 20px;border-radius:999px;font-size:12px;font-weight:600;
   opacity:0;transition:opacity .3s;pointer-events:none;z-index:999;}
@@ -240,13 +237,13 @@ select{cursor:pointer;}
 }
 
 /* ── Review mode: someone looking at another person's projects (read-only) ── */
-body.reviewing #btnThisWeek, body.reviewing #btnArchive, body.reviewing #btnExport, body.reviewing #btnContacts,
+body.reviewing #btnThisWeek, body.reviewing #btnContacts,
 body.reviewing #btnAddProjectBoard, body.reviewing #btnDetailAddNote,
 body.reviewing #btnDetailAddTask, body.reviewing #btnGenerateReport { display:none !important; }
 body.reviewing #projectBoardGrid select, body.reviewing #closedProjectsGrid select { pointer-events:none; }
 /* Lease Admin: no creating or editing projects; she may add journal notes and work her own tasks */
 body.role-admin #btnAddProjectBoard, body.role-admin #btnDetailEditProject, body.role-admin #btnDetailAddTask,
-body.role-admin #btnDetailReassign, body.role-admin #btnExport, body.role-admin #mobileExportLink { display:none !important; }
+body.role-admin #btnDetailReassign { display:none !important; }
 body.role-admin #projectBoardGrid select, body.role-admin #closedProjectsGrid select { pointer-events:none; }
 body.role-admin #detailNotesScroll i.ti-paperclip, body.role-admin #detailNotesScroll i.ti-pencil, body.role-admin #detailNotesScroll i.ti-trash { display:none; }
 body.reviewing #detailNotesScroll i.ti-paperclip, body.reviewing #detailNotesScroll i.ti-pencil, body.reviewing #detailNotesScroll i.ti-trash { display:none; }
@@ -269,8 +266,6 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
     <a onclick="showDashboard();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-chart-bar" style="font-size:18px;color:var(--gold);"></i> Dashboard</a>
     <a onclick="showThisWeek();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-calendar-week" style="font-size:18px;color:var(--gold);"></i> This Week</a>
     <a onclick="showContacts();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-address-book" style="font-size:18px;color:var(--gold);"></i> Contacts</a>
-    <a onclick="showArchive();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-archive" style="font-size:18px;color:var(--gold);"></i> Archive</a>
-    <a id="mobileExportLink" onclick="document.getElementById('btnExport').click();toggleMobileMenu();" style="display:none;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-download" style="font-size:18px;color:var(--gold);"></i> Export</a>
     <a onclick="openSettings();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-settings" style="font-size:18px;color:var(--gold);"></i> Settings</a>
   </nav>
   <div style="padding:20px;margin-top:auto;border-top:1px solid rgba(255,255,255,.1);">
@@ -377,8 +372,6 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
       <button id="btnDashboard" class="btn-ghost"><i class="ti ti-chart-bar"></i> Dashboard</button>
       <button id="btnThisWeek" class="btn-ghost"><i class="ti ti-calendar-week"></i> This week</button>
       <button id="btnContacts" class="btn-ghost"><i class="ti ti-address-book"></i> Contacts</button>
-      <button id="btnArchive" class="btn-ghost"><i class="ti ti-archive"></i> Archive</button>
-      <button id="btnExport" class="btn-ghost" style="display:none;"><i class="ti ti-download"></i> Export</button>
       <button id="btnSettings" class="btn-ghost" title="Settings" aria-label="Settings" style="padding:8px 12px;"><i class="ti ti-settings"></i></button>
       <span id="userChip" style="display:none;color:#fff;font-size:11px;opacity:.85;align-self:center;white-space:nowrap;"></span>
       <button id="btnLogout" class="btn-ghost" style="border-color:rgba(255,100,100,.5);"><i class="ti ti-logout"></i> Sign out</button>
@@ -654,27 +647,6 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
   </div><!-- end activeView -->
   </div><!-- end thisWeekView -->
 
-  <div id="archiveView" class="view" style="display:none;">
-    <div id="archSecHdr">
-      <h3>Archived (completed) tasks</h3>
-      <button id="btnBack" class="btn-ghost"><i class="ti ti-arrow-left"></i> Back to projects</button>
-    </div>
-    <div style="overflow-x:auto;">
-      <table>
-        <thead><tr>
-          <th style="min-width:130px;">Project</th>
-          <th style="min-width:160px;">Task</th>
-          <th style="min-width:110px;">Status</th>
-          <th style="min-width:180px;">Status notes</th>
-          <th style="min-width:110px;">Deadline</th>
-          <th style="min-width:150px;">Contact info</th>
-          <th style="min-width:100px;">Week</th>
-        </tr></thead>
-        <tbody id="archiveBody"></tbody>
-      </table>
-    </div>
-    <p id="archiveEmptyMsg" class="empty-msg" style="display:none;">Nothing archived yet.</p>
-  </div>
 </div>
 <!-- PROJECTS VIEW -->
 <div id="projectsView" class="view" style="display:none;">
@@ -1284,75 +1256,6 @@ function lockAssignedRow(tr, t){
   tr.querySelectorAll("button").forEach(b=>{ b.style.visibility = "hidden"; });   // picker and delete buttons
 }
 
-// ── Render archive ─────────────────────────────────────────────
-function renderArchive(){
-  const tbody = document.getElementById("archiveBody");
-  tbody.innerHTML = "";
-  document.getElementById("archiveEmptyMsg").style.display = state.archive.length ? "none" : "block";
-  if(!state.archive.length) return;
-
-  const groups = {};
-  state.archive.forEach(t=>{ const w=t.weekCompleted||"Unknown"; if(!groups[w]) groups[w]=[]; groups[w].push(t); });
-
-  let weekIndex = 0;
-  Object.keys(groups).forEach(week=>{
-    const wkId = "archweek-"+weekIndex++;
-    const htr = document.createElement("tr"); htr.className="week-header";
-    const htd = document.createElement("td"); htd.colSpan=7;
-    htd.style.cursor = "pointer";
-    htd.style.userSelect = "none";
-    const label = week+" · "+weekRange(week)+" · "+groups[week].length+" task"+(groups[week].length!==1?"s":"");
-    htd.innerHTML = `<span>${label}</span><span id="toggle-${wkId}" style="float:right;font-size:12px;opacity:.8;">&#9650; Collapse</span>`;
-    htd.onclick = ()=>{
-      const rows = tbody.querySelectorAll("."+wkId);
-      const toggleEl = document.getElementById("toggle-"+wkId);
-      const isCollapsed = rows[0] && rows[0].style.display === "none";
-      rows.forEach(r=>r.style.display = isCollapsed ? "" : "none");
-      toggleEl.innerHTML = isCollapsed ? "&#9650; Collapse" : "&#9660; Expand";
-    };
-    htr.appendChild(htd); tbody.appendChild(htr);
-
-    groups[week].forEach((t,idx)=>{
-      const tr = document.createElement("tr"); tr.className="task-row "+wkId;
-      const bg = idx%2===0?"var(--card)":"var(--gray)";
-
-      const mkTd=(content,round)=>{
-        const td=document.createElement("td");
-        td.style.background=bg; td.style.color="var(--text)"; td.style.padding="8px 8px"; td.style.verticalAlign="top";
-        if(round==="left"){ td.style.borderRadius="999px 0 0 999px"; td.style.paddingLeft="14px"; }
-        if(round==="right"){ td.style.borderRadius="0 999px 999px 0"; td.style.paddingRight="14px"; }
-        if(content) td.appendChild(content);
-        return td;
-      };
-
-      const arcTa=(field,ph)=>{
-        const el=document.createElement("textarea");
-        el.value=t[field]||""; el.placeholder=ph||"";
-        el.oninput=()=>{ t[field]=el.value; clearTimeout(el._t); el._t=setTimeout(()=>saveArchiveEntry(t),800); };
-        return el;
-      };
-
-      tr.appendChild(mkTd(arcTa("title","Project"),"left"));
-      tr.appendChild(mkTd(arcTa("task","Task")));
-      const stTd=mkTd(null); stTd.textContent=t.status||"—"; stTd.style.fontSize="12px"; tr.appendChild(stTd);
-      tr.appendChild(mkTd(arcTa("notes","Notes")));
-      const dlTd=mkTd(null); dlTd.textContent=t.deadline||"—"; dlTd.style.fontSize="12px"; tr.appendChild(dlTd);
-      tr.appendChild(mkTd(arcTa("contact","Contact")));
-      const wkTd=mkTd(null,"right"); wkTd.textContent=t.weekCompleted||"—"; wkTd.style.fontSize="11px";
-      if(t.completedByName){
-        const by=document.createElement("div"); by.style.cssText="font-size:10px;font-weight:700;color:var(--blue-border);margin-top:3px;";
-        by.innerHTML='<i class="ti ti-circle-check"></i> Completed by '+escapeHtml(t.completedByName)+(t.createdByName?' <span style="font-weight:500;color:var(--muted);">· assigned by '+escapeHtml(t.createdByName)+'</span>':"");
-        wkTd.appendChild(by);
-      }
-      tr.appendChild(wkTd);
-
-      tbody.appendChild(tr);
-    });
-
-    const gap=document.createElement("tr"); gap.className="week-gap";
-    const gtd=document.createElement("td"); gtd.colSpan=7; gap.appendChild(gtd); tbody.appendChild(gap);
-  });
-}
 
 // ── Button actions ─────────────────────────────────────────────
 document.getElementById("btnAdd").onclick = async()=>{
@@ -2896,9 +2799,6 @@ function applyRole(){
   const canSeeTeam = me.role==="owner" || me.role==="supervisor";
   document.getElementById("btnTeam").style.display      = canSeeTeam ? "" : "none";
   document.getElementById("mobileTeamLink").style.display = canSeeTeam ? "flex" : "none";
-  const canExport = me.role==="owner";   // export is owner-only
-  document.getElementById("btnExport").style.display = canExport ? "" : "none";
-  document.getElementById("mobileExportLink").style.display = canExport ? "flex" : "none";
   document.body.classList.toggle("role-admin", isBoardRoleName(me.role));
   const chip = document.getElementById("userChip");
   chip.textContent = (me.name || me.username || "") + (me.role ? " · " + ROLE_LABEL[me.role] : "");
@@ -4288,7 +4188,7 @@ let editingContactId = null;
 let pickerCallback   = null;
 
 // ── View management ───────────────────────────────────────────
-const ALL_VIEWS = ["projectBoardView","projectDetailView","thisWeekView","activeView","archiveView","dashboardView","contactsView","projectsView","teamView"];
+const ALL_VIEWS = ["projectBoardView","projectDetailView","thisWeekView","activeView","dashboardView","contactsView","projectsView","teamView"];
 
 function hideAllViews(){
   ALL_VIEWS.forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display="none"; });
@@ -4650,25 +4550,9 @@ function toggleMobileMenu(){
 
 loadState();
 
-document.getElementById("btnExport").onclick = ()=>{
-  const blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement("a"); a.href=url;
-  a.download="killam-tracker-"+new Date().toISOString().slice(0,10)+".json";
-  a.click(); URL.revokeObjectURL(url);
-};
-
-document.getElementById("btnArchive").onclick = showArchive;
-function showArchive(){
-  hideAllViews();
-  document.getElementById("archiveView").style.display="block";
-  renderArchive();
-}
-
 function goActive(){
   showProjectBoard();
 }
-document.getElementById("btnBack").onclick = goActive;
 
 // ── Dashboard ──────────────────────────────────────────────────
 let pipelineChart = null;
