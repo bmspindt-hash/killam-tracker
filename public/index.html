@@ -83,6 +83,9 @@ button:hover{opacity:.85;}
 .btn-blue{background:var(--blue);color:#fff;border:1px solid var(--blue-border);padding:8px 16px;}
 .btn-gold{background:var(--gold);color:var(--on-gold);border:1px solid var(--gold2);padding:8px 16px;}
 .btn-team{background:var(--team);color:#fff;border:1px solid var(--team-border);padding:8px 16px;}
+.btn-blue.navActive{background:var(--gold) !important;color:var(--on-gold) !important;border-color:var(--gold2) !important;font-weight:700;}
+.btn-team.navActive{box-shadow:0 0 0 2px var(--gold);}
+#mobileMenu nav a.navActive{background:rgba(184,146,79,.22);border-left:4px solid var(--gold);padding-left:16px !important;}
 .btn-ghost{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.4);padding:8px 16px;}
 .btn-white{background:var(--card);color:var(--ink);border:1px solid #fff;padding:8px 16px;}
 #header{background:var(--header-bg);color:#fff;padding:18px 20px;
@@ -261,9 +264,9 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
     <button onclick="toggleMobileMenu()" style="background:none;border:none;color:#fff;font-size:20px;cursor:pointer;">✕</button>
   </div>
   <nav style="padding:12px 0;">
+    <a onclick="showDashboard();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-chart-bar" style="font-size:18px;color:var(--gold);"></i> Dashboard</a>
     <a onclick="showProjectBoard();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-building" style="font-size:18px;color:var(--gold);"></i> Projects</a>
     <a id="mobileTeamLink" onclick="showTeam();toggleMobileMenu();" style="display:none;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);background:#6a1b9a;"><i class="ti ti-users" style="font-size:18px;color:var(--gold);"></i> Team</a>
-    <a onclick="showDashboard();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-chart-bar" style="font-size:18px;color:var(--gold);"></i> Dashboard</a>
     <a onclick="showThisWeek();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-calendar-week" style="font-size:18px;color:var(--gold);"></i> This Week</a>
     <a onclick="showContacts();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-address-book" style="font-size:18px;color:var(--gold);"></i> Contacts</a>
     <a onclick="openSettings();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-settings" style="font-size:18px;color:var(--gold);"></i> Settings</a>
@@ -367,12 +370,12 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
     <!-- Hamburger for mobile -->
     <button id="hamburger" onclick="toggleMobileMenu()" style="display:none;background:none;border:none;color:#fff;font-size:24px;cursor:pointer;padding:4px 8px;">&#9776;</button>
     <div id="hbtns">
+      <button id="btnDashboard" class="btn-blue"><i class="ti ti-chart-bar"></i> Dashboard</button>
       <button id="btnProjects" class="btn-blue"><i class="ti ti-building"></i> Projects</button>
       <button id="btnTeam" class="btn-team" style="display:none;"><i class="ti ti-users"></i> Team</button>
-      <button id="btnDashboard" class="btn-ghost"><i class="ti ti-chart-bar"></i> Dashboard</button>
-      <button id="btnThisWeek" class="btn-ghost"><i class="ti ti-calendar-week"></i> This week</button>
-      <button id="btnContacts" class="btn-ghost"><i class="ti ti-address-book"></i> Contacts</button>
-      <button id="btnSettings" class="btn-ghost" title="Settings" aria-label="Settings" style="padding:8px 12px;"><i class="ti ti-settings"></i></button>
+      <button id="btnThisWeek" class="btn-blue"><i class="ti ti-calendar-week"></i> This week</button>
+      <button id="btnContacts" class="btn-blue"><i class="ti ti-address-book"></i> Contacts</button>
+      <button id="btnSettings" class="btn-blue" title="Settings" aria-label="Settings" style="padding:8px 12px;"><i class="ti ti-settings"></i></button>
       <span id="userChip" style="display:none;color:#fff;font-size:11px;opacity:.85;align-self:center;white-space:nowrap;"></span>
       <button id="btnLogout" class="btn-ghost" style="border-color:rgba(255,100,100,.5);"><i class="ti ti-logout"></i> Sign out</button>
     </div>
@@ -1062,7 +1065,7 @@ async function loadState(){
     if(!state.projects) state.projects = [];
     applyRole();
     document.getElementById("loadingMsg").style.display = "none";
-    showProjectBoard();
+    showDashboard();      // the Dashboard is the landing page
   } catch(e) {
     console.error("Load error:", e);
     if(!e.message.includes("Session expired")){
@@ -4258,8 +4261,22 @@ let pickerCallback   = null;
 // ── View management ───────────────────────────────────────────
 const ALL_VIEWS = ["projectBoardView","projectDetailView","thisWeekView","activeView","dashboardView","contactsView","projectsView","teamView"];
 
+// Which menu button belongs to which page. The current page's button turns gold.
+const NAV_OF_VIEW = { dashboardView:"btnDashboard", projectBoardView:"btnProjects", projectDetailView:"btnProjects", projectsView:"btnProjects",
+  thisWeekView:"btnThisWeek", contactsView:"btnContacts", teamView:"btnTeam" };
+const MOBILE_NAV_FN = { showDashboard:"btnDashboard", showProjectBoard:"btnProjects", showTeam:"btnTeam", showThisWeek:"btnThisWeek", showContacts:"btnContacts" };
+function syncNav(){
+  const view = Object.keys(NAV_OF_VIEW).find(id=>{ const el=document.getElementById(id); return el && el.style.display!=="none" && el.style.display!==""; });
+  const cur = view ? NAV_OF_VIEW[view] : "";
+  document.querySelectorAll("#hbtns button").forEach(b=>b.classList.toggle("navActive", b.id===cur));
+  document.querySelectorAll("#mobileMenu nav a").forEach(a=>{
+    const m = /^(\w+)\(/.exec(a.getAttribute("onclick")||"");
+    a.classList.toggle("navActive", !!(m && MOBILE_NAV_FN[m[1]]===cur));
+  });
+}
 function hideAllViews(){
   ALL_VIEWS.forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display="none"; });
+  queueMicrotask(syncNav);   // runs once the page that called this has finished switching
 }
 
 function showProjectBoard(){
