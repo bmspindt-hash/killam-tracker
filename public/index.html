@@ -713,6 +713,10 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
       </div>
     </div>
     <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;font-weight:600;color:var(--ink);cursor:pointer;"><input id="cfLead" type="checkbox" style="width:auto;margin:0;"> Lead <span style="font-weight:400;color:var(--muted);font-size:12px;">(a prospect that hasn't become a project yet)</span></label>
+    <div id="cfInterestsRow" style="display:none;margin:8px 0 0 26px;padding:10px 12px;background:var(--cream);border-radius:8px;">
+      <div style="font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:6px;">Looking for</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px 18px;"><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;"><input type="checkbox" class="cfInterest" value="Office" style="width:auto;margin:0;"> Office</label><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;"><input type="checkbox" class="cfInterest" value="Retail" style="width:auto;margin:0;"> Retail</label><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;"><input type="checkbox" class="cfInterest" value="Industrial" style="width:auto;margin:0;"> Industrial</label><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;"><input type="checkbox" class="cfInterest" value="Downtown" style="width:auto;margin:0;"> Downtown</label><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;"><input type="checkbox" class="cfInterest" value="Lease" style="width:auto;margin:0;"> Lease</label><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);cursor:pointer;"><input type="checkbox" class="cfInterest" value="Purchase" style="width:auto;margin:0;"> Purchase</label></div>
+    </div>
     <div style="display:flex;gap:8px;margin-top:12px;">
       <button id="cfSave" class="btn-gold" style="padding:8px 20px;">Save contact</button>
       <button id="cfCancel" class="btn-ghost" style="padding:8px 20px;background:#888;border-color:#888;">Cancel</button>
@@ -4328,7 +4332,7 @@ function renderContacts(){
   const rows = all.map(c=>({c, projects: projectsForContact(c)})).filter(({c,projects})=>{
     if(leadsOnly && !c.is_lead) return false;
     if(!terms.length) return true;
-    const hay = [c.name, c.company, c.email, c.phone,
+    const hay = [c.name, c.company, c.email, c.phone, ...(c.is_lead?contactInterests(c):[]),
                  ...projects.map(p=>(p.name||"")+" "+(p.address||""))].join(" ").toLowerCase();
     return terms.every(t=>hay.includes(t));
   });
@@ -4359,6 +4363,7 @@ function renderContacts(){
       </div>
       ${c.email ? `<div style="font-size:12px;color:var(--text2);margin-bottom:4px;"><i class="ti ti-mail" style="margin-right:4px;"></i>${escapeHtml(c.email)}</div>` : ""}
       ${c.phone ? `<div style="font-size:12px;color:var(--text2);margin-bottom:4px;"><i class="ti ti-phone" style="margin-right:4px;"></i>${escapeHtml(c.phone)}</div>` : ""}
+      ${interestChipsHtml(c)}
       ${projChips}
       ${leadStatusHtml(c)}
       ${c.notes ? `<div id="${notesId}" style="display:none;margin-top:10px;padding:10px;background:var(--cream);border-radius:6px;font-size:12px;color:var(--text2);line-height:1.6;white-space:pre-wrap;">${escapeHtml(c.notes)}</div>` : ""}
@@ -4373,6 +4378,10 @@ document.getElementById("contactLeadsOnly").addEventListener("change", renderCon
 // A contact tagged Lead can be handed to an agent by the Lease Admin, a Supervisor or the Owner. The agent gets a
 // prompt on their project board to create a project from it; doing so closes the lead out.
 const canGiveLeads = ()=>["owner","supervisor","admin"].includes(myRole());
+function interestChipsHtml(c){
+  const ints = c.is_lead ? contactInterests(c) : [];
+  return ints.length ? `<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:4px;">${ints.map(x=>`<span style="font-size:10px;font-weight:700;letter-spacing:.04em;color:#e65100;border:1px solid #e6510066;border-radius:999px;padding:2px 8px;">${escapeHtml(x)}</span>`).join("")}</div>` : "";
+}
 function leadStatusHtml(c){
   if(!c.is_lead) return "";
   const box = inner => `<div style="margin-top:10px;padding:8px 10px;background:#e6510012;border-left:3px solid #e65100;border-radius:4px;font-size:11px;color:var(--text2);line-height:1.6;">${inner}</div>`;
@@ -4447,6 +4456,7 @@ function renderLeadBanner(){
       <div style="flex:1;min-width:200px;">
         <div style="font-size:13px;font-weight:700;color:var(--ink);">${escapeHtml(c.name)}${c.company?` <span style="font-weight:600;color:var(--gold);">· ${escapeHtml(c.company)}</span>`:""}</div>
         <div style="font-size:11px;color:var(--text2);margin-top:2px;">${[c.phone,c.email].filter(Boolean).map(escapeHtml).join(" · ")}${c.lead_by_name?` · from ${escapeHtml(c.lead_by_name)}`:""}${c.lead_at?" · "+supDate(c.lead_at):""}</div>
+        ${contactInterests(c).length?`<div style="font-size:11px;color:#e65100;font-weight:600;margin-top:2px;">Looking for: ${contactInterests(c).map(escapeHtml).join(", ")}</div>`:""}
         ${c.notes?`<div style="font-size:11px;color:var(--text2);margin-top:3px;white-space:pre-wrap;">${escapeHtml(c.notes)}</div>`:""}
       </div>
       <button type="button" class="btn-gold leadCreate" data-id="${escapeHtml(c.id)}" style="padding:6px 16px;font-size:11px;"><i class="ti ti-plus"></i> Create project</button>
@@ -4475,6 +4485,14 @@ function toggleNotes(id){
   el.style.display = el.style.display === "none" ? "block" : "none";
 }
 
+// What a lead is looking for: stored as a JSON list on the contact.
+const INTEREST_ORDER = ["Office","Retail","Industrial","Downtown","Lease","Purchase"];
+function contactInterests(c){
+  let v = c && c.interests; if(typeof v==="string"){ try{ v=JSON.parse(v); }catch(e){ v=[]; } }
+  return Array.isArray(v) ? INTEREST_ORDER.filter(x=>v.includes(x)) : [];
+}
+function syncInterestsRow(){ document.getElementById("cfInterestsRow").style.display = document.getElementById("cfLead").checked ? "block" : "none"; }
+document.getElementById("cfLead").addEventListener("change", syncInterestsRow);
 function showContactForm(contact){
   editingContactId = contact ? contact.id : null;
   document.getElementById("contactFormTitle").textContent = contact ? "Edit contact" : "Add contact";
@@ -4484,6 +4502,9 @@ function showContactForm(contact){
   document.getElementById("cfPhone").value   = contact?.phone   || "";
   document.getElementById("cfNotes").value   = contact?.notes   || "";
   document.getElementById("cfLead").checked  = !!contact?.is_lead;
+  const ints = contactInterests(contact);
+  document.querySelectorAll(".cfInterest").forEach(cb=>{ cb.checked = ints.includes(cb.value); });
+  syncInterestsRow();
   document.getElementById("contactForm").style.display = "block";
   document.getElementById("cfName").focus();
 }
@@ -4514,22 +4535,23 @@ document.getElementById("cfSave").onclick = async () => {
   const phone   = document.getElementById("cfPhone").value.trim();
   const notes   = document.getElementById("cfNotes").value.trim();
   const is_lead = document.getElementById("cfLead").checked;
+  const interests = is_lead ? [...document.querySelectorAll(".cfInterest")].filter(cb=>cb.checked).map(cb=>cb.value) : [];
   if(!name){ alert("Name is required"); return; }
 
   if(editingContactId){
-    await apiFetch("/api/contacts/"+editingContactId,"PUT",{name,company,email,phone,notes,is_lead});
+    await apiFetch("/api/contacts/"+editingContactId,"PUT",{name,company,email,phone,notes,is_lead,interests});
     const c = (state.contacts||[]).find(x=>x.id===editingContactId);
     if(c){
       c.name=name; c.company=company; c.email=email; c.phone=phone; c.notes=notes;
       if(c.is_lead && !is_lead && !c.lead_project_id){ c.lead_to=null; c.lead_to_name=null; c.lead_by_name=""; c.lead_at=null; }   // un-tagging withdraws a waiting lead
-      c.is_lead=is_lead;
+      c.is_lead=is_lead; c.interests=JSON.stringify(interests);
     }
     toast("Contact updated","#2e7d32");
   } else {
     const id = uid();
-    await apiFetch("/api/contacts","POST",{id,name,company,email,phone,notes,is_lead});
+    await apiFetch("/api/contacts","POST",{id,name,company,email,phone,notes,is_lead,interests});
     if(!state.contacts) state.contacts=[];
-    state.contacts.push({id,name,company,email,phone,notes,is_lead});
+    state.contacts.push({id,name,company,email,phone,notes,is_lead,interests:JSON.stringify(interests)});
     toast("Contact added","#2e7d32");
   }
   document.getElementById("contactForm").style.display = "none";
