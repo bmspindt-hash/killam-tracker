@@ -255,6 +255,7 @@ async function initDB() {
     ALTER TABLE archive   ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP;
     -- Leads: a contact can carry a Lead tag and be handed to an agent, who turns it into a project.
     ALTER TABLE contacts  ADD COLUMN IF NOT EXISTS is_lead    BOOLEAN DEFAULT FALSE;
+    ALTER TABLE contacts  ADD COLUMN IF NOT EXISTS interests  TEXT DEFAULT '[]';
     ALTER TABLE contacts  ADD COLUMN IF NOT EXISTS lead_to    TEXT;
     ALTER TABLE contacts  ADD COLUMN IF NOT EXISTS lead_by    TEXT;
     ALTER TABLE contacts  ADD COLUMN IF NOT EXISTS lead_by_name TEXT DEFAULT '';
@@ -279,6 +280,18 @@ async function initDB() {
     if (pick.rows.length) {
       await pool.query("UPDATE users SET role='owner', active=TRUE WHERE id=$1", [pick.rows[0].id]);
       console.log("Migration: user", pick.rows[0].id, "is now the Owner");
+    }
+  }
+  // Emergency password reset for the Owner: set OWNER_RESET_PASSWORD on the host, deploy, sign in, then DELETE the variable.
+  const resetPw = process.env.OWNER_RESET_PASSWORD;
+  if (resetPw) {
+    if (resetPw.length < 8) console.log("OWNER_RESET_PASSWORD ignored: it must be at least 8 characters");
+    else {
+      const o = await pool.query("SELECT id, username, password FROM users WHERE role='owner' ORDER BY created_at ASC, id ASC LIMIT 1");
+      if (o.rows.length && !(await bcrypt.compare(resetPw, o.rows[0].password).catch(() => false))) {
+        await pool.query("UPDATE users SET password=$1, active=TRUE WHERE id=$2", [await bcrypt.hash(resetPw, 12), o.rows[0].id]);
+        console.log("Owner password was reset for login name:", o.rows[0].username, "- now remove OWNER_RESET_PASSWORD from the variables");
+      }
     }
   }
   // Fill in email from the login name when the login name is an email address.
@@ -868,13 +881,18 @@ app.put("/api/archive/:id", requireAuth, async (req, res) => {
 });
 
 // Contacts are one directory shared by the whole team.
+// What a lead is looking for (ticked on the contact form when Lead is checked).
+const LEAD_INTERESTS = ["Office", "Retail", "Industrial", "Downtown", "Lease", "Purchase"];
+const cleanInterests = (v) => Array.isArray(v) ? LEAD_INTERESTS.filter(x => v.includes(x)) : null;   // null = not sent
+
 app.post("/api/contacts", requireAuth, async (req, res) => {
   const { id, name, company, email, phone, notes } = req.body;
   if (!id || !ID_RE.test(String(id))) return res.status(400).json({ error: "Invalid contact id" });
   try {
     await pool.query(
-      "INSERT INTO contacts (id,name,company,email,phone,notes,is_lead) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-      [id, name||"", company||"", email||"", phone||"", notes||"", req.body.is_lead === true]
+      "INSERT INTO contacts (id,name,company,email,phone,notes,is_lead,interests) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+      [id, name||"", company||"", email||"", phone||"", notes||"", req.body.is_lead === true,
+       JSON.stringify(req.body.is_lead === true ? (cleanInterests(req.body.interests) || []) : [])]
     );
     res.json({ ok: true });
   } catch(e) {
@@ -891,6 +909,10 @@ app.put("/api/contacts/:id", requireAuth, async (req, res) => {
       "UPDATE contacts SET name=$1,company=$2,email=$3,phone=$4,notes=$5,is_lead=COALESCE($6,is_lead) WHERE id=$7",
       [name||"", company||"", email||"", phone||"", notes||"", isLead, req.params.id]
     );
+    // Interests belong to leads only: they are replaced when sent, and cleared when the Lead tag comes off.
+    const ints = cleanInterests(req.body.interests);
+    if (isLead === false) await pool.query("UPDATE contacts SET interests='[]' WHERE id=$1", [req.params.id]);
+    else if (ints) await pool.query("UPDATE contacts SET interests=$1 WHERE id=$2", [JSON.stringify(ints), req.params.id]);
     // Taking the Lead tag off a lead that is waiting with an agent withdraws it from them.
     if (isLead === false) await pool.query("UPDATE contacts SET lead_to=NULL, lead_by=NULL, lead_by_name='', lead_at=NULL WHERE id=$1 AND lead_project_id IS NULL", [req.params.id]);
     res.json({ ok: true });
