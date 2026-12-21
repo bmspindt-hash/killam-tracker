@@ -6,7 +6,7 @@
 <title>Killam Development – Task Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Orbitron:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -43,38 +43,34 @@ body{background:var(--bg);color:var(--text);font-family:"Montserrat",Arial,sans-
   --prio-high-bg:#2a1a20;--prio-high-bd:#5a2a33;--prio-med-bg:#2b2218;--prio-med-bd:#5a4320;--prio-low-bg:#29271a;--prio-low-bd:#4f4a1f;
   color-scheme:dark;
 }
-:root[data-theme="starwars"]{
-  --navy:#141b2b;--gold:#ffe81f;--gold2:#c9b800;--on-gold:#000;--cream:#0f1520;--gray:#111826;--border:#26324a;
-  --text:#e9edf3;--text2:#b8c0cc;--muted:#7f8896;--ink:#ffe81f;
-  --bg:#04050a;--card:#0b0f17;--card2:#0f1520;--field:#0a0e16;--focus:#151d2c;
-  --header-bg:#000;--blue:#1e88e5;--blue-border:#1565c0;--team:#8e24aa;--team-border:#6a1b9a;
-  --row-today:#2b2a10;--row-overdue:#3a1418;--purple-tint:#1e1530;--purple-text:#d29bf5;
-  --prio-high-bg:#2a1216;--prio-high-bd:#6a1f28;--prio-med-bg:#2a2010;--prio-med-bd:#5a4513;--prio-low-bg:#232410;--prio-low-bd:#4a4a14;
-  --font-ui:"Orbitron","Montserrat",Arial,sans-serif;color-scheme:dark;
+:root[data-theme="christmas"]{
+  --navy:#12305c;--gold:#2a5db0;--gold2:#1d478a;--on-gold:#fff;--cream:#eef4fb;--gray:#e8eff8;--border:#c9d8ea;
+  --text:#14253d;--text2:#44597a;--muted:#7a8ca6;--ink:#12305c;
+  --bg:#f3f7fc;--card:#fff;--card2:#f8fbff;--field:#fff;--focus:#eef5ff;
+  --header-bg:linear-gradient(180deg,#0f2a52 0%,#16396c 100%);--blue:#5a9bd4;--blue-border:#3f80bb;--team:#5b4b9a;--team-border:#463a7e;
+  --font-ui:"Cormorant Garamond",Georgia,"Times New Roman",serif;
 }
 /* Dark-ish schemes: form fields, scrollbars, and the finishing touches */
 :root[data-theme="dark"] input:not([type=checkbox]):not([type=radio]):not([type=range]),
-:root[data-theme="dark"] select:not(.teamRole), :root[data-theme="dark"] textarea,
-:root[data-theme="starwars"] input:not([type=checkbox]):not([type=radio]):not([type=range]),
-:root[data-theme="starwars"] select, :root[data-theme="starwars"] textarea{background-color:var(--field);color:var(--text);}
-:root[data-theme="dark"] option,:root[data-theme="starwars"] option{background:var(--card);color:var(--text);}
+:root[data-theme="dark"] select:not(.teamRole), :root[data-theme="dark"] textarea{background-color:var(--field);color:var(--text);}
+:root[data-theme="dark"] option{background:var(--card);color:var(--text);}
 :root[data-theme="dark"] #header{border-bottom:1px solid #26344d;}
-:root[data-theme="starwars"] body{background-image:
-  radial-gradient(1px 1px at 20px 30px,#fff,transparent),radial-gradient(1px 1px at 90px 140px,#cfd8ff,transparent),
-  radial-gradient(1.5px 1.5px at 160px 70px,#fff,transparent),radial-gradient(1px 1px at 230px 190px,#ffe9a8,transparent),
-  radial-gradient(1px 1px at 60px 220px,#fff,transparent),radial-gradient(1.5px 1.5px at 280px 20px,#cfd8ff,transparent);
-  background-size:300px 260px;background-attachment:fixed;}
-:root[data-theme="starwars"] #header{border-bottom:2px solid #ffe81f;box-shadow:0 2px 18px rgba(255,232,31,.35);}
-:root[data-theme="starwars"] #hcenter h2{color:#ffe81f;letter-spacing:.14em;text-transform:uppercase;font-size:15px;text-shadow:0 0 10px rgba(255,232,31,.5);font-family:var(--font-ui);}
-:root[data-theme="starwars"] button, :root[data-theme="starwars"] thead th, :root[data-theme="starwars"] .week-header td{font-family:var(--font-ui);letter-spacing:.05em;}
-:root[data-theme="starwars"] button{font-size:10px;}
-:root[data-theme="starwars"] .btn-blue{box-shadow:0 0 10px rgba(30,136,229,.6);}
-:root[data-theme="starwars"] .btn-gold{box-shadow:0 0 10px rgba(255,232,31,.35);}
-:root[data-theme="starwars"] .btn-ghost{border-color:rgba(255,232,31,.45);}
-:root[data-theme="starwars"] h3{font-family:var(--font-ui);letter-spacing:.06em;}
-:root[data-theme="starwars"] ::-webkit-scrollbar{width:10px;height:10px;} 
-:root[data-theme="starwars"] ::-webkit-scrollbar-thumb{background:#ffe81f55;border-radius:6px;}
-:root[data-theme="starwars"] ::-webkit-scrollbar-track{background:#04050a;}
+/* Christmas: icy white and deep blue, a little silver, serif headings */
+:root[data-theme="christmas"] body{background-image:
+  radial-gradient(2px 2px at 40px 50px,rgba(90,155,212,.18),transparent),radial-gradient(1.5px 1.5px at 150px 130px,rgba(90,155,212,.14),transparent),
+  radial-gradient(2.5px 2.5px at 250px 40px,rgba(90,155,212,.16),transparent),radial-gradient(1.5px 1.5px at 90px 210px,rgba(90,155,212,.12),transparent),
+  radial-gradient(2px 2px at 300px 180px,rgba(90,155,212,.16),transparent);
+  background-size:340px 260px;background-attachment:fixed;}
+:root[data-theme="christmas"] #header{border-bottom:3px solid #c5d3e6;box-shadow:0 3px 14px rgba(18,48,92,.28);}
+:root[data-theme="christmas"] #hcenter h2{font-family:var(--font-ui);font-weight:600;font-style:italic;font-size:26px;letter-spacing:.04em;color:#fff;text-shadow:0 1px 8px rgba(197,211,230,.45);}
+:root[data-theme="christmas"] #hcenter h2::before{content:"\2744\00a0";color:#c5d3e6;font-style:normal;font-size:.8em;}
+:root[data-theme="christmas"] #hcenter h2::after{content:"\00a0\2744";color:#c5d3e6;font-style:normal;font-size:.8em;}
+:root[data-theme="christmas"] h3{font-family:var(--font-ui);font-weight:700;letter-spacing:.02em;font-size:1.15em;}
+:root[data-theme="christmas"] .btn-blue, :root[data-theme="christmas"] .btn-gold, :root[data-theme="christmas"] .btn-team{box-shadow:0 1px 4px rgba(18,48,92,.25);}
+:root[data-theme="christmas"] .btn-ghost{border-color:rgba(197,211,230,.7);}
+:root[data-theme="christmas"] .btn-blue.navActive{border-color:#e6eef8 !important;box-shadow:0 0 0 2px rgba(230,238,248,.55);}
+:root[data-theme="christmas"] ::-webkit-scrollbar-thumb{background:#b7c9e0;border-radius:6px;}
+:root[data-theme="christmas"] ::-webkit-scrollbar-track{background:#eef4fb;}
 :root[data-theme="dark"] ::-webkit-scrollbar-thumb{background:#2a3a56;border-radius:6px;}
 :root[data-theme="dark"] ::-webkit-scrollbar-track{background:#0b1220;}
 button{font-family:"Montserrat",Arial,sans-serif;font-size:11px;font-weight:600;
@@ -2759,7 +2755,7 @@ const THEME_META = {
   standard:{label:"Standard", desc:"Navy and gold, the classic look",           sw:["#16273a","#b8924f","#f4f4f4"]},
   bright:  {label:"Bright",   desc:"Shades of pink and fuchsia",                sw:["#a21caf","#ec4899","#fff1f7"]},
   dark:    {label:"Dark",     desc:"Standard, after midnight",                  sw:["#060b16","#b8924f","#131c2e"]},
-  starwars:{label:"Star Wars",desc:"A long time ago… (Owner only)",             sw:["#000000","#ffe81f","#1e88e5"], ownerOnly:true}
+  christmas:{label:"Christmas",desc:"Winter blue and white, with a little sparkle", sw:["#12305c","#5a9bd4","#f3f7fc"]}
 };
 function currentTheme(){ return document.documentElement.getAttribute("data-theme") || "standard"; }
 function cssVar(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
