@@ -431,9 +431,9 @@ const ROLE_ERROR = "Role must be Supervisor, Agent, Lease Admin, Attorney or Par
 const ROLE_ORDER_SQL = "CASE role WHEN 'owner' THEN 0 WHEN 'supervisor' THEN 1 WHEN 'agent' THEN 2 ELSE 3 END";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
-// Colour schemes. "starwars" is an Owner-only perk, so it is also filtered out when we read it back.
-const THEMES = ["standard", "bright", "dark", "starwars"];
-const themeFor = (u) => (THEMES.includes(u.theme) && (u.theme !== "starwars" || u.role === "owner")) ? u.theme : "standard";
+// Colour schemes. Anything no longer offered (e.g. an old saved choice) falls back to Standard when read back.
+const THEMES = ["standard", "bright", "dark", "christmas"];
+const themeFor = (u) => THEMES.includes(u.theme) ? u.theme : "standard";
 const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, name: u.name || "", role: u.role, active: u.active !== false, theme: themeFor(u) });
 const NO_PASSWORD = "!";   // not a valid bcrypt hash, so nobody can ever sign in with it (pending invites)
 
@@ -520,7 +520,6 @@ app.get("/api/me", requireAuth, (req, res) => res.json(publicUser(req.user)));
 app.put("/api/me/theme", requireAuth, async (req, res) => {
   const theme = String((req.body || {}).theme || "");
   if (!THEMES.includes(theme)) return res.status(400).json({ error: "Unknown colour scheme" });
-  if (theme === "starwars" && req.user.role !== "owner") return res.status(403).json({ error: "That scheme is only available to the Owner" });
   try {
     await pool.query("UPDATE users SET theme=$1 WHERE id=$2", [theme, req.user.id]);
     res.json({ ok: true, theme });
