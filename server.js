@@ -65,7 +65,8 @@ const FILE_TYPES = {
   docx: { mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", disposition: "attachment" },
   doc:  { mime: "application/msword",  disposition: "attachment" },
   jpg:  { mime: "image/jpeg",          disposition: "inline" },
-  png:  { mime: "image/png",           disposition: "inline" }
+  png:  { mime: "image/png",           disposition: "inline" },
+  xlsx: { mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", disposition: "attachment" }
 };
 
 // Decide what a file really is from its CONTENTS, never from the name/type the browser claims.
@@ -76,6 +77,9 @@ function detectFileType(buf) {
   // so also require Word's own parts inside.
   if (buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04 &&
       buf.includes("[Content_Types].xml") && buf.includes("word/")) return "docx";
+  // .xlsx: a ZIP with Excel's own workbook part (checked after .docx, which also is a ZIP).
+  if (buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04 &&
+      buf.includes("[Content_Types].xml") && buf.includes("xl/workbook.xml")) return "xlsx";
   // .doc (old Word format): an "OLE" container. .xls/.ppt use the same container,
   // so also require the "WordDocument" stream name (stored as UTF-16 inside the file).
   if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])) &&
@@ -88,7 +92,7 @@ function detectFileType(buf) {
 
 const ID_RE  = /^[A-Za-z0-9_-]{1,64}$/;
 // Every stored object must look exactly like: projects/<projectId>/<uuid>.<pdf|docx|doc>
-const KEY_RE = /^projects\/([A-Za-z0-9_-]{1,64})\/[0-9a-f-]{36}\.(?:pdf|docx|doc|jpg|png)$/;
+const KEY_RE = /^projects\/([A-Za-z0-9_-]{1,64})\/[0-9a-f-]{36}\.(?:pdf|docx|doc|jpg|png|xlsx)$/;
 
 function requireR2(req, res, next) {
   if (!r2Enabled) return res.status(503).json({ error: "File storage is not configured on the server yet." });
@@ -102,7 +106,7 @@ function safeFilename(name, ext) {
   let n = String(name || "document")
     .replace(/[\u0000-\u001f\u007f"\\\/]/g, "")  // control chars, quotes, slashes
     .trim()
-    .replace(/\.(?:pdf|docx?|jpe?g|png)$/i, "")            // drop a known extension; the right one is added back below
+    .replace(/\.(?:pdf|docx?|jpe?g|png|xlsx)$/i, "")            // drop a known extension; the right one is added back below
     .slice(0, 150)
     .trim();
   if (!n) n = "document";
@@ -322,7 +326,7 @@ function getCurrentWeekId() {
 
 // ── Middleware ─────────────────────────────────────────────────
 app.use(cors());
-app.use(express.json());
+app.use((req, res, next) => req.path === "/api/tools/file" ? express.json({ limit: "3mb" })(req, res, next) : express.json()(req, res, next));   // the Tools download endpoint carries a whole result
 app.use(express.static(path.join(__dirname, "public")));
 
 // ── Auth middleware ────────────────────────────────────────────
@@ -2013,7 +2017,7 @@ app.post("/api/projects/:id/attachments", requireAuth, requireR2, async (req, re
     // Check the file's real contents, not just its name/type.
     const type = detectFileType(f.buffer);
     if (!type)
-      return res.status(400).json({ error: "Only PDF, Word (.docx, .doc), JPG and PNG files are allowed" });
+      return res.status(400).json({ error: "Only PDF, Word (.docx, .doc), Excel (.xlsx), JPG and PNG files are allowed" });
     try {
       const key = `projects/${req.params.id}/${crypto.randomUUID()}.${type}`;
       await r2.send(new PutObjectCommand({
@@ -2123,6 +2127,534 @@ app.post("/api/auth/change-password", requireAuth, async (req, res) => {
   } catch(e) {
     res.status(500).json({ error: e.message });
   }
+});
+
+// ════════════════════════════════════════════════════════════════
+// ── Tools: team-wide helpers built on the reading service ─────────
+// Each tool reads one or more uploaded documents and answers with a structured result. Nothing is stored unless the
+// person chooses "Attach to a project". Downloads (.xlsx, .docx, .pdf) are built here from that structured result.
+// ════════════════════════════════════════════════════════════════
+const TOOLS_MODEL = () => process.env.TOOLS_MODEL || process.env.PSA_MODEL || "claude-sonnet-4-6";
+const TOOL_MAX_FILES = 6, TOOL_MAX_TOTAL = 24 * 1024 * 1024;
+const uploadToolFiles = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_ATTACH_BYTES, files: TOOL_MAX_FILES } }).array("files", TOOL_MAX_FILES);
+const tStr = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, n);
+
+// Turn uploaded PDFs / Word files into the content blocks the reading service takes.
+async function toolContent(files) {
+  const content = [];
+  let n = 0;
+  for (const f of files) {
+    n++;
+    const type = detectFileType(f.buffer), name = tStr(f.originalname, 160) || ("file " + n);
+    if (type === "pdf") {
+      content.push({ type: "text", text: `Document ${n}: "${name}"` });
+      content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.buffer.toString("base64") } });
+    } else if (type === "docx") {
+      const text = (await require("mammoth").extractRawText({ buffer: f.buffer })).value.trim();
+      if (text.length < 100) { const e = new Error(`Could not read any text from "${name}"`); e.status = 422; throw e; }
+      content.push({ type: "text", text: `Document ${n}: "${name}"\n<document>\n${text.slice(0, 400000)}\n</document>` });
+    } else { const e = new Error(`"${name}" is not a PDF or Word (.docx) file`); e.status = 400; throw e; }
+  }
+  return content;
+}
+async function callReader(content, tool, maxTokens) {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) { const e = new Error("ANTHROPIC_API_KEY is not set on the server"); e.status = 500; throw e; }
+  const url = (process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com") + "/v1/messages";
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: TOOLS_MODEL(), max_tokens: maxTokens, tools: [tool], tool_choice: { type: "tool", name: tool.name }, messages: [{ role: "user", content }] })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) { const e = new Error(data.error?.message || "The reading service returned an error"); e.status = 502; throw e; }
+  const out = (data.content || []).find(c => c.type === "tool_use");
+  if (!out || !out.input) { const e = new Error("Could not make sense of the reply. Please try again."); e.status = 502; throw e; }
+  if (data.stop_reason === "max_tokens") { const e = new Error("This document is too large to finish in one pass. Try splitting it, or ask fewer questions."); e.status = 502; throw e; }
+  return out.input;
+}
+function runTool(handler) {
+  return (req, res) => uploadToolFiles(req, res, async (err) => {
+    if (err) return res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "A file is too large (max 15 MB each)" : (err.code === "LIMIT_UNEXPECTED_FILE" ? `Up to ${TOOL_MAX_FILES} files at a time` : err.message) });
+    const files = req.files || [];
+    if (!files.length) return res.status(400).json({ error: "No file received" });
+    if (files.reduce((s, f) => s + f.size, 0) > TOOL_MAX_TOTAL) return res.status(413).json({ error: "Those files add up to more than 24 MB. Upload fewer at a time." });
+    try { res.json(await handler(req, files)); }
+    catch (e) { if (!e.status) console.error("Tool failed:", e); res.status(e.status || 500).json({ error: e.status ? e.message : "Could not read that file" }); }
+  });
+}
+
+// ── Tool 1: PSA exhibit checklist ─────────────────────────────────
+const EXHIBIT_STATUSES = ["Present", "To be attached", "Missing"];
+const EXHIBIT_TOOL = {
+  name: "record_exhibits",
+  description: "Record every exhibit, schedule and attachment that the agreement refers to, including exhibits referred to from inside other exhibits, and whether each one is actually present.",
+  input_schema: {
+    type: "object",
+    properties: {
+      agreement_title: { type: "string", description: "Title of the agreement, e.g. 'Purchase and Sale Agreement – 123 Main St'" },
+      summary: { type: "string", description: "Two sentences: how many exhibits there are and how many are present, to be attached, or missing." },
+      exhibits: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            ref:         { type: "string", description: "The exhibit's label exactly as the document gives it, e.g. 'Exhibit A', 'Exhibit B-1', 'Schedule 4.2'" },
+            parent:      { type: "string", description: "The ref of the exhibit this one is attached to or mentioned in. Empty when it is referred to from the body of the agreement itself." },
+            title:       { type: "string", description: "The exhibit's title as written, e.g. 'Legal Description of the Property'" },
+            description: { type: "string", description: "One or two sentences on what it is or what it is meant to contain." },
+            status:      { type: "string", enum: EXHIBIT_STATUSES, description: "Present = the exhibit itself (its own page or pages, filled in) is in the documents provided. To be attached = it is not there yet but the agreement or a placeholder says it will be added, completed or delivered later (e.g. 'to be attached', 'to come', a blank or 'intentionally omitted' cover page awaiting content). Missing = it is referred to but is not in the documents provided and nothing says it will follow." },
+            referenced_in: { type: "string", description: "Where the agreement refers to it, e.g. 'Section 2.1; Section 7.3'" },
+            found_at:    { type: "string", description: "Where the exhibit itself is, when present: the document and page numbers, e.g. 'Document 1, pp. 31-33'. Empty otherwise." },
+            note:        { type: "string", description: "Anything the reader should know: placeholder only, unsigned, incomplete, mismatched title, only partly attached, and so on." }
+          },
+          required: ["ref", "title", "status"]
+        }
+      }
+    },
+    required: ["exhibits"]
+  }
+};
+const EXHIBIT_PROMPT = `You are checking a purchase and sale agreement (PSA) for its exhibits. The document or documents above are everything provided: the agreement and possibly its exhibits, either inside the same file or as separate files.
+
+Build a complete checklist of every exhibit, schedule, addendum, rider and attachment that the agreement mentions anywhere (the exhibit list or index, the body of the agreement, definitions, and any text inside the exhibits themselves).
+- Include exhibits that are referred to from INSIDE other exhibits (for example a survey exhibit that refers to a plat, or Exhibit C that lists Exhibits C-1 and C-2). Give each one a "parent": the ref of the exhibit it belongs to. Leave "parent" empty for exhibits referred to from the agreement itself.
+- Also include documents the agreement says are attached or delivered as exhibits even when not labelled with a letter.
+- For every item decide the status carefully by looking for the exhibit's own pages, not only its mention:
+  Present: the exhibit's actual content is in the documents provided.
+  To be attached: not provided yet, but the agreement or a placeholder page says it will be added, completed or delivered later.
+  Missing: referred to but not in the documents provided, and nothing says it will follow.
+- A cover page that carries only a title (or "intentionally omitted" or a blank) is NOT the exhibit's content: mark it To be attached, and say so in the note.
+- Keep the items in the order they appear in the agreement's exhibit list, with each exhibit's child exhibits directly after it.
+- Do not invent exhibits. Quote titles as written. Use short, plain descriptions.`;
+
+function normalizeExhibits(raw) {
+  const arr = Array.isArray(raw && raw.exhibits) ? raw.exhibits.slice(0, 300) : [];
+  const rows = arr.filter(x => x && typeof x === "object").map(x => ({
+    ref: tStr(x.ref, 60), parent: tStr(x.parent, 60), title: tStr(x.title, 250), description: tStr(x.description, 700),
+    status: EXHIBIT_STATUSES.includes(x.status) ? x.status : "Missing",
+    referenced_in: tStr(x.referenced_in, 300), found_at: tStr(x.found_at, 200), note: tStr(x.note, 700)
+  })).filter(r => r.ref || r.title);
+  const key = (s) => s.toLowerCase().replace(/\s+/g, " ");
+  const refs = new Set(rows.map(r => key(r.ref)));
+  rows.forEach(r => { if (r.parent && (!refs.has(key(r.parent)) || key(r.parent) === key(r.ref))) r.parent = ""; });
+  const byRef = new Map(rows.map(r => [key(r.ref), r]));
+  rows.forEach(r => { let lv = 0, cur = r; while (cur.parent && lv < 8) { cur = byRef.get(key(cur.parent)); lv++; if (!cur) break; } r.level = r.parent ? Math.max(1, lv) : 0; });
+  const counts = { Present: 0, "To be attached": 0, Missing: 0 };
+  rows.forEach(r => counts[r.status]++);
+  return { agreement_title: tStr(raw && raw.agreement_title, 250), summary: tStr(raw && raw.summary, 700), exhibits: rows, counts,
+           files: Array.isArray(raw && raw.files) ? raw.files.slice(0, TOOL_MAX_FILES).map(f => tStr(f, 200)) : [] };
+}
+app.post("/api/tools/exhibits", requireAuth, runTool(async (req, files) => {
+  const content = await toolContent(files);
+  content.push({ type: "text", text: EXHIBIT_PROMPT });
+  const input = await callReader(content, EXHIBIT_TOOL, 16000);
+  const result = normalizeExhibits({ ...input, files: files.map(f => f.originalname) });
+  if (!result.exhibits.length) { const e = new Error("No exhibits were found in that document"); e.status = 422; throw e; }
+  return { ok: true, result };
+}));
+
+// ── Tool 2: Lease abstract ────────────────────────────────────────
+const ABSTRACT_TOOL = {
+  name: "record_lease_abstract",
+  description: "Record a structured abstract of the lease and the answers to any specific questions.",
+  input_schema: {
+    type: "object",
+    properties: {
+      title:   { type: "string", description: "Short title, e.g. 'Lease abstract – Acme Retail, 123 Main St, Suite 4'" },
+      summary: { type: "string", description: "Three or four plain sentences: who leases what from whom, for how long, at what starting rent." },
+      sections: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            items: { type: "array", items: { type: "object", properties: {
+              label: { type: "string" }, value: { type: "string", description: "What the lease says, in plain words with exact figures and dates. 'Not addressed in the lease' when it does not say." },
+              ref: { type: "string", description: "Where in the lease: section number and/or page, e.g. '§3.2, p. 6'" } }, required: ["label", "value"] } },
+            table_title: { type: "string" },
+            table: { type: "object", description: "Only where a schedule is clearer as a table, e.g. base rent by period or renewal options.",
+              properties: { headers: { type: "array", items: { type: "string" } }, rows: { type: "array", items: { type: "array", items: { type: "string" } } } } }
+          },
+          required: ["title", "items"]
+        }
+      },
+      notable: { type: "array", description: "Provisions that are unusual, one-sided, risky, or need follow-up. At most 12.", items: { type: "object", properties: {
+        term: { type: "string" }, why: { type: "string", description: "One or two sentences: what it says and why it matters." }, ref: { type: "string" } }, required: ["term", "why"] } },
+      answers: { type: "array", description: "One answer per question asked, in the order asked.", items: { type: "object", properties: {
+        question: { type: "string" }, answer: { type: "string" }, ref: { type: "string" } }, required: ["question", "answer"] } }
+    },
+    required: ["sections"]
+  }
+};
+const QUESTIONS_TOOL = {
+  name: "record_answers",
+  description: "Record the answers to the questions asked about the lease.",
+  input_schema: { type: "object", properties: { answers: ABSTRACT_TOOL.input_schema.properties.answers }, required: ["answers"] }
+};
+const ABSTRACT_PROMPT = `You are abstracting a commercial lease for a real estate development team. The lease (and any amendments or exhibits) is above.
+
+Produce a standard commercial lease abstract with these sections, in this order. Skip a section only if the lease has nothing at all on it:
+1. Basic information: landlord, tenant, guarantor, premises (address and suite), rentable square feet, lease date, commencement date, rent commencement date, expiration date, term, permitted use, lease type (gross, modified gross, NNN, and so on), amendments.
+2. Rent and escalations: base rent by period (use the table: period, monthly, annual, per square foot), escalation method, percentage rent, rent payment details.
+3. Additional rent and operating expenses: CAM, taxes, insurance (who pays, estimates, caps, exclusions, admin or management fees, reconciliation), utilities.
+4. Deposits and guaranty: security deposit, prepaid rent, guaranty terms, letter of credit.
+5. Options and rights: renewal or extension options (use the table: number, length, notice, rent), expansion, right of first refusal or offer, termination rights, purchase option, exclusive use, co-tenancy.
+6. Maintenance, repairs and insurance: who is responsible for roof, structure, HVAC, systems, interior; tenant insurance requirements; casualty and condemnation.
+7. Improvements: landlord's work, tenant improvement allowance, delivery condition, alterations and consent, signage, surrender and restoration.
+8. Assignment, subletting and defaults: consent standard, change of control, recapture, default and cure periods, late fees and interest, holdover rent, landlord's lien, subordination (SNDA) and estoppel.
+9. Other terms: notice addresses, brokers and commissions, governing law, hours and parking, relocation, environmental, exhibits listed, any other key dates and deadlines.
+
+Rules:
+- Use only what the lease says. Do not guess or fill in from custom. If a topic is not covered, write "Not addressed in the lease".
+- Quote exact amounts, dates and day counts. Name the section number and page for every item in "ref".
+- Where an amendment changes a term, give the current term and say so in the value.
+- Put anything unusual, one-sided, or in need of follow-up in "notable" (at most 12), with a one or two sentence reason.
+- Be concise: values should be short, plain phrases, not copied paragraphs.`;
+const QUESTIONS_PROMPT = `Answer each question about the lease above using only what the lease (and any amendments or exhibits) says. Give the answer directly, with exact figures, dates and day counts, and name the section and page in "ref". If the lease does not say, answer "The lease does not address this" and do not guess. Return one answer for each question, in the order asked, repeating the question text.`;
+const cleanQuestions = (raw) => {
+  let arr = raw;
+  if (typeof raw === "string") { try { arr = JSON.parse(raw); } catch (e) { arr = raw.split(/\r?\n/); } }
+  return (Array.isArray(arr) ? arr : []).map(q => tStr(q, 500)).filter(Boolean).slice(0, 15);
+};
+function normalizeAnswers(a) {
+  return (Array.isArray(a) ? a : []).slice(0, 20).filter(x => x && typeof x === "object").map(x => ({ question: tStr(x.question, 500), answer: tStr(x.answer, 4000), ref: tStr(x.ref, 200) })).filter(x => x.question || x.answer);
+}
+function normalizeAbstract(raw) {
+  raw = raw && typeof raw === "object" ? raw : {};
+  const sections = (Array.isArray(raw.sections) ? raw.sections : []).slice(0, 20).filter(s => s && typeof s === "object").map(s => {
+    const out = { title: tStr(s.title, 120), items: (Array.isArray(s.items) ? s.items : []).slice(0, 60).filter(i => i && typeof i === "object")
+      .map(i => ({ label: tStr(i.label, 160), value: tStr(i.value, 3000), ref: tStr(i.ref, 160) })).filter(i => i.label || i.value) };
+    const t = s.table;
+    if (t && Array.isArray(t.headers) && t.headers.length && Array.isArray(t.rows)) {
+      const headers = t.headers.slice(0, 8).map(h => tStr(h, 80));
+      out.table = { headers, rows: t.rows.slice(0, 80).filter(Array.isArray).map(r => headers.map((_, i) => tStr(r[i], 400))) };
+      out.table_title = tStr(s.table_title, 160);
+    }
+    return out;
+  }).filter(s => s.title && (s.items.length || s.table));
+  return { title: tStr(raw.title, 250), summary: tStr(raw.summary, 1500), sections,
+           notable: (Array.isArray(raw.notable) ? raw.notable : []).slice(0, 15).filter(n => n && typeof n === "object").map(n => ({ term: tStr(n.term, 200), why: tStr(n.why, 1000), ref: tStr(n.ref, 160) })).filter(n => n.term || n.why),
+           answers: normalizeAnswers(raw.answers),
+           files: Array.isArray(raw.files) ? raw.files.slice(0, TOOL_MAX_FILES).map(f => tStr(f, 200)) : [] };
+}
+app.post("/api/tools/lease-abstract", requireAuth, runTool(async (req, files) => {
+  const questions = cleanQuestions(req.body && req.body.questions);
+  const answersOnly = req.body && req.body.mode === "questions";
+  if (answersOnly && !questions.length) { const e = new Error("Type a question first"); e.status = 400; throw e; }
+  const content = await toolContent(files);
+  const qText = questions.length ? "\n\nQuestions to answer (put the answers in \"answers\", in this order):\n" + questions.map((q, i) => `${i + 1}. ${q}`).join("\n") : "";
+  content.push({ type: "text", text: (answersOnly ? QUESTIONS_PROMPT : ABSTRACT_PROMPT) + qText });
+  const input = await callReader(content, answersOnly ? QUESTIONS_TOOL : ABSTRACT_TOOL, answersOnly ? 6000 : 16000);
+  if (answersOnly) return { ok: true, answers: normalizeAnswers(input.answers) };
+  const result = normalizeAbstract({ ...input, files: files.map(f => f.originalname) });
+  if (!result.sections.length) { const e = new Error("Nothing could be abstracted from that document. Is it a lease?"); e.status = 422; throw e; }
+  return { ok: true, result };
+}));
+
+// ── Building the downloads ────────────────────────────────────────
+const xmlEsc = (s) => String(s == null ? "" : s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const colName = (i) => { let s = ""; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+const todayLabel = () => new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "America/Chicago" });
+
+// .xlsx: cells are strings, or {v, s} with a style name. Styles are listed in XLSX_STYLES.
+const XLSX_STYLES = ["body", "head", "present", "tobe", "missing", "bold", "title", "note", "band"];
+async function buildXlsx(sheets) {
+  const JSZip = require("jszip"), zip = new JSZip();
+  zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`);
+  zip.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  const names = sheets.map((s, i) => xmlEsc(String(s.name).replace(/[\\\/?*\[\]:]/g, " ").trim().slice(0, 31) || "Sheet" + (i + 1)));
+  zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((n, i) => `<sheet name="${n}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+  // fonts: 0 normal, 1 bold white, 2 bold, 3 bold 14 navy, 4 italic grey, 5 bold green, 6 bold amber-brown, 7 bold red
+  // fills: 0 none, 1 gray125, 2 navy, 3 green, 4 amber, 5 red, 6 light blue band
+  const xf = (font, fill, border) => `<xf numFmtId="0" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>`;
+  zip.file("xl/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+    + `<fonts count="8"><font><sz val="10.5"/><name val="Calibri"/></font><font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="10.5"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF16273A"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF666666"/><name val="Calibri"/></font><font><b/><sz val="10.5"/><color rgb="FF1B6B3A"/><name val="Calibri"/></font><font><b/><sz val="10.5"/><color rgb="FF8A5A00"/><name val="Calibri"/></font><font><b/><sz val="10.5"/><color rgb="FFA32D2D"/><name val="Calibri"/></font></fonts>`
+    + `<fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF16273A"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9F2E3"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF0CC"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFBD9D9"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE8EFF8"/><bgColor indexed="64"/></patternFill></fill></fills>`
+    + `<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFC9D3E0"/></left><right style="thin"><color rgb="FFC9D3E0"/></right><top style="thin"><color rgb="FFC9D3E0"/></top><bottom style="thin"><color rgb="FFC9D3E0"/></bottom><diagonal/></border></borders>`
+    + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
+    + `<cellXfs count="9">${[xf(0, 0, 1), xf(1, 2, 1), xf(5, 3, 1), xf(6, 4, 1), xf(7, 5, 1), xf(2, 0, 1), xf(3, 0, 0), xf(4, 0, 0), xf(2, 6, 1)].join("")}</cellXfs>`
+    + `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
+  sheets.forEach((sh, si) => {
+    const cols = sh.widths || [], rows = sh.rows || [];
+    let maxC = Math.max(1, ...rows.map(r => r.length));
+    let xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>`
+      + `<sheetViews><sheetView workbookViewId="0"${si === 0 ? ' tabSelected="1"' : ""}>${sh.freeze ? `<pane ySplit="${sh.freeze}" topLeftCell="A${sh.freeze + 1}" activePane="bottomLeft" state="frozen"/>` : ""}</sheetView></sheetViews>`
+      + `<sheetFormatPr defaultRowHeight="15"/>`
+      + (cols.length ? `<cols>${cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>` : "")
+      + `<sheetData>`;
+    rows.forEach((r, ri) => {
+      xml += `<row r="${ri + 1}">`;
+      r.forEach((c, ci) => {
+        const cell = c && typeof c === "object" ? c : { v: c }, s = Math.max(0, XLSX_STYLES.indexOf(cell.s || "body"));
+        if (cell.v === "" || cell.v == null) xml += `<c r="${colName(ci)}${ri + 1}" s="${s}"/>`;
+        else xml += `<c r="${colName(ci)}${ri + 1}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(cell.v)}</t></is></c>`;
+      });
+      xml += `</row>`;
+    });
+    xml += `</sheetData>`;
+    if (sh.filter && rows.length > 1) xml += `<autoFilter ref="A${sh.filter}:${colName(maxC - 1)}${rows.length}"/>`;
+    xml += `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+    zip.file(`xl/worksheets/sheet${si + 1}.xml`, xml);
+  });
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+const statusStyle = (s) => s === "Present" ? "present" : s === "To be attached" ? "tobe" : "missing";
+
+// ── The shared document model (for Word and PDF) ──────────────────
+// {title, subtitle, landscape, blocks:[ {t:"h", text} | {t:"p", text, note?} | {t:"bullets", items:[]} |
+//   {t:"kv", rows:[{label,value,ref}]} | {t:"table", title?, headers:[], rows:[[]], weights:[], statusCol?} ]}
+function exhibitsModel(d) {
+  const blocks = [];
+  if (d.summary) blocks.push({ t: "p", text: d.summary });
+  blocks.push({ t: "p", text: `Present: ${d.counts.Present}    To be attached: ${d.counts["To be attached"]}    Missing: ${d.counts.Missing}`, bold: true });
+  blocks.push({ t: "table", headers: ["Exhibit", "Title and description", "Status", "Referenced in", "Found at", "Notes"],
+    weights: [11, 36, 10, 14, 12, 17], statusCol: 2,
+    rows: d.exhibits.map(r => [(r.level ? "    ".repeat(Math.min(r.level, 3)) + "↳ " : "") + r.ref + (r.parent ? `\n(in ${r.parent})` : ""), r.title + (r.description ? "\n" + r.description : ""), r.status, r.referenced_in, r.found_at, r.note]) });
+  return { title: "PSA exhibit checklist", subtitle: [d.agreement_title, d.files.join(", "), "Prepared " + todayLabel()].filter(Boolean).join("  ·  "), landscape: true, blocks };
+}
+function abstractModel(d) {
+  const blocks = [];
+  if (d.summary) { blocks.push({ t: "h", text: "Summary" }); blocks.push({ t: "p", text: d.summary }); }
+  if (d.answers.length) { blocks.push({ t: "h", text: "Your questions" }); blocks.push({ t: "kv", rows: d.answers.map(a => ({ label: a.question, value: a.answer, ref: a.ref })) }); }
+  if (d.notable.length) { blocks.push({ t: "h", text: "Notable terms" }); blocks.push({ t: "kv", rows: d.notable.map(n => ({ label: n.term, value: n.why, ref: n.ref })) }); }
+  d.sections.forEach(s => {
+    blocks.push({ t: "h", text: s.title });
+    if (s.items.length) blocks.push({ t: "kv", rows: s.items });
+    if (s.table) blocks.push({ t: "table", title: s.table_title, headers: s.table.headers, rows: s.table.rows, weights: s.table.headers.map(() => 1) });
+  });
+  return { title: d.title || "Lease abstract", subtitle: [d.files.join(", "), "Prepared " + todayLabel()].filter(Boolean).join("  ·  "), landscape: false, blocks };
+}
+
+// .docx
+async function buildDocx(model) {
+  const JSZip = require("jszip"), zip = new JSZip();
+  const W = model.landscape ? 15840 : 12240, H = model.landscape ? 12240 : 15840, M = 1000, inner = W - 2 * M;
+  zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`);
+  zip.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
+  zip.file("word/_rels/document.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+  zip.file("word/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="21"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="80"/></w:pPr></w:pPrDefault></w:docDefaults>`
+    + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="40"/></w:pPr><w:rPr><w:b/><w:color w:val="16273A"/><w:sz w:val="40"/></w:rPr></w:style>`
+    + `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:pBdr><w:bottom w:val="single" w:sz="8" w:space="2" w:color="B8924F"/></w:pBdr><w:spacing w:before="280" w:after="100"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:color w:val="16273A"/><w:sz w:val="26"/></w:rPr></w:style></w:styles>`);
+  const run = (text, o = {}) => `<w:r><w:rPr>${o.bold ? "<w:b/>" : ""}${o.italic ? "<w:i/>" : ""}${o.color ? `<w:color w:val="${o.color}"/>` : ""}${o.size ? `<w:sz w:val="${o.size}"/>` : ""}</w:rPr>${String(text).split("\n").map((ln, i) => (i ? "<w:br/>" : "") + `<w:t xml:space="preserve">${xmlEsc(ln)}</w:t>`).join("")}</w:r>`;
+  const para = (inner, o = {}) => `<w:p><w:pPr>${o.style ? `<w:pStyle w:val="${o.style}"/>` : ""}${o.keep ? "<w:keepNext/>" : ""}${o.after != null ? `<w:spacing w:after="${o.after}"/>` : ""}${o.ind ? `<w:ind w:left="${o.ind}" w:hanging="${o.hang || 0}"/>` : ""}</w:pPr>${inner}</w:p>`;
+  const cell = (w, inner, shade) => `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${shade}"/>` : ""}</w:tcPr>${inner}</w:tc>`;
+  const border = `<w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map(b => `<w:${b} w:val="single" w:sz="4" w:space="0" w:color="C9D3E0"/>`).join("")}</w:tblBorders>`;
+  const tbl = (widths, rowsXml) => `<w:tbl><w:tblPr><w:tblW w:w="${widths.reduce((a, b) => a + b, 0)}" w:type="dxa"/>${border}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid>${rowsXml}</w:tbl>`;
+  const fillFor = { Present: "D9F2E3", "To be attached": "FFF0CC", Missing: "FBD9D9" };
+  let body = para(run(model.title, {}), { style: "Title" });
+  if (model.subtitle) body += para(run(model.subtitle, { color: "666666", size: 18 }), { after: 160 });
+  for (const b of model.blocks) {
+    if (b.t === "h") body += para(run(b.text), { style: "Heading1" });
+    else if (b.t === "p") body += para(run(b.text, { bold: b.bold }));
+    else if (b.t === "bullets") b.items.forEach(i => { body += para(run("•  " + i), { ind: 360, hang: 240 }); });
+    else if (b.t === "kv") {
+      const lw = Math.round(inner * 0.3), vw = inner - lw;
+      body += tbl([lw, vw], b.rows.map(r => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(lw, para(run(r.label, { bold: true }), { after: 0 }), "E8EFF8")}${cell(vw, para(run(r.value || ""), { after: 0 }) + (r.ref ? para(run("Reference: " + r.ref, { italic: true, color: "666666", size: 17 }), { after: 0 }) : ""))}</w:tr>`).join(""));
+      body += para("", { after: 60 });
+    } else if (b.t === "table") {
+      const tot = b.weights.reduce((a, c) => a + c, 0), widths = b.weights.map(w => Math.floor(inner * w / tot));
+      if (b.title) body += para(run(b.title, { bold: true }), { keep: true });
+      const head = `<w:tr><w:trPr><w:tblHeader/></w:trPr>${b.headers.map((h, i) => cell(widths[i], para(run(h, { bold: true, color: "FFFFFF", size: 19 }), { after: 0 }), "16273A")).join("")}</w:tr>`;
+      body += tbl(widths, head + b.rows.map(r => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((c, i) => cell(widths[i], para(run(c, { bold: b.statusCol === i, size: 19 }), { after: 0 }), b.statusCol === i ? fillFor[c] : null)).join("")}</w:tr>`).join(""));
+      body += para("", { after: 60 });
+    }
+  }
+  zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="${W}" w:h="${H}"${model.landscape ? ' w:orient="landscape"' : ""}/><w:pgMar w:top="900" w:right="${M}" w:bottom="900" w:left="${M}" w:header="500" w:footer="500" w:gutter="0"/></w:sectPr></w:body></w:document>`);
+  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+}
+
+// .pdf: a small writer with Helvetica (no libraries). Text is wrapped by measuring each character.
+const HELV = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const WIN1252 = { "\u2018": 0x91, "\u2019": 0x92, "\u201c": 0x93, "\u201d": 0x94, "\u2022": 0x95, "\u2013": 0x96, "\u2014": 0x97, "\u2026": 0x85, "\u20ac": 0x80, "\u2122": 0x99, "\u2192": 0x3e, "\u21b3": 0x3e, "\u00a0": 0x20, "\u2212": 0x2d, "\u2009": 0x20, "\u202f": 0x20 };
+function pdfCode(ch) {
+  const c = ch.charCodeAt(0);
+  if (c >= 32 && c < 127) return c;
+  if (WIN1252[ch]) return WIN1252[ch];
+  if (c >= 160 && c < 256) return c;
+  return 63;
+}
+const pdfW = (s, size, bold) => { let w = 0; for (const ch of s) { const c = pdfCode(ch); w += (c >= 32 && c < 127 ? HELV[c - 32] : 556) * (bold ? 1.05 : 1); } return w * size / 1000; };
+const pdfClean = (t) => String(t == null ? "" : t).replace(/\u2248/g, "~").replace(/\u2264/g, "<=").replace(/\u2265/g, ">=").replace(/\u2192|\u21b3/g, ">").replace(/[\u2010\u2011\u2012\u2015]/g, "-").replace(/\u00ad/g, "");
+function pdfWrap(text, maxW, size, bold) {
+  const lines = [];
+  pdfClean(text).split("\n").forEach(par => {
+    const lead = (/^ +/.exec(par) || [""])[0];
+    let cur = lead;
+    par.trim().split(/\s+/).filter(Boolean).forEach(word => {
+      while (pdfW(word, size, bold) > maxW) {   // a word longer than the column: break it
+        let n = word.length; while (n > 1 && pdfW(word.slice(0, n), size, bold) > maxW - pdfW(cur, size, bold)) n--;
+        if (n >= word.length) break;
+        if (cur.trim()) { lines.push(cur); cur = ""; }
+        const take = Math.max(1, n); lines.push(word.slice(0, take)); word = word.slice(take);
+      }
+      const t = cur.trim() ? cur + " " + word : cur + word;
+      if (pdfW(t, size, bold) <= maxW) cur = t; else { lines.push(cur); cur = word; }
+    });
+    lines.push(cur);
+  });
+  return lines;
+}
+function buildPdf(model) {
+  const PW = model.landscape ? 792 : 612, PH = model.landscape ? 612 : 792, M = 48, CW = PW - 2 * M, TOP = PH - M, BOT = M + 14;
+  const pages = []; let ops, y;
+  const hex = (h) => [0, 2, 4].map(i => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(3)).join(" ");
+  const newPage = () => { ops = []; pages.push(ops); y = TOP; };
+  const esc = (s) => { let out = ""; for (const ch of String(s)) { const c = pdfCode(ch); out += (c === 40 || c === 41 || c === 92) ? "\\" + String.fromCharCode(c) : (c >= 32 && c < 127) ? String.fromCharCode(c) : "\\" + c.toString(8).padStart(3, "0"); } return out; };
+  const text = (x, yy, s, size, o = {}) => { ops.push(`BT /${o.italic ? "F3" : o.bold ? "F2" : "F1"} ${size} Tf ${hex(o.color || "1a1a1a")} rg ${x.toFixed(2)} ${yy.toFixed(2)} Td (${esc(s)}) Tj ET`); };
+  const rect = (x, yy, w, h, fill) => ops.push(`${hex(fill)} rg ${x.toFixed(2)} ${yy.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re f`);
+  const hline = (x1, x2, yy, color) => ops.push(`${hex(color || "c9d3e0")} RG 0.5 w ${x1.toFixed(2)} ${yy.toFixed(2)} m ${x2.toFixed(2)} ${yy.toFixed(2)} l S`);
+  const need = (h) => { if (y - h < BOT) newPage(); };
+  newPage();
+  text(M, y - 18, pdfClean(model.title), 18, { bold: true, color: "16273a" }); y -= 26;
+  pdfWrap(model.subtitle || "", CW, 8.5, false).forEach(l => { text(M, y - 9, l, 8.5, { color: "666666" }); y -= 11; });
+  hline(M, M + CW, y - 4, "b8924f"); y -= 14;
+  const fillFor = { Present: "d9f2e3", "To be attached": "fff0cc", Missing: "fbd9d9" };
+  const SZ = 9.5, LD = 12;
+  for (const b of model.blocks) {
+    if (b.t === "h") { need(50); y -= 8; rect(M, y - 17, CW, 19, "e8eff8"); text(M + 6, y - 12, b.text, 11, { bold: true, color: "16273a" }); y -= 26; }
+    else if (b.t === "p") { pdfWrap(b.text, CW, SZ, !!b.bold).forEach(l => { need(LD); text(M, y - 9, l, SZ, { bold: !!b.bold }); y -= LD; }); y -= 4; }
+    else if (b.t === "bullets") b.items.forEach(i => { pdfWrap(i, CW - 14, SZ, false).forEach((l, k) => { need(LD); if (!k) text(M + 2, y - 9, "\u2022", SZ); text(M + 14, y - 9, l, SZ); y -= LD; }); });
+    else if (b.t === "kv") {
+      const LW = Math.min(170, CW * 0.3), VW = CW - LW - 16;
+      b.rows.forEach(r => {
+        const ll = pdfWrap(r.label, LW - 8, 9, true), vl = pdfWrap(r.value || "", VW, SZ, false), rl = r.ref ? pdfWrap("Reference: " + r.ref, VW, 8, false) : [];
+        const h = Math.max(ll.length * 11, vl.length * LD + rl.length * 10) + 8;
+        need(Math.min(h, 120)); 
+        let yy = y, i = 0, j = 0, k = 0;
+        // draw row, continuing onto a new page if the value is very long
+        while (i < ll.length || j < vl.length || k < rl.length) {
+          if (yy - LD < BOT) { newPage(); yy = y; }
+          if (i < ll.length) { text(M + 4, yy - 9, ll[i], 9, { bold: true, color: "16273a" }); i++; }
+          if (j < vl.length) { text(M + LW + 12, yy - 9, vl[j], SZ); j++; }
+          else if (k < rl.length) { text(M + LW + 12, yy - 9, rl[k], 8, { italic: true, color: "666666" }); k++; }
+          yy -= LD;
+        }
+        y = yy - 2; hline(M, M + CW, y); y -= 4;
+      });
+      y -= 4;
+    } else if (b.t === "table") {
+      const tot = b.weights.reduce((a, c) => a + c, 0), ws = b.weights.map(w => CW * w / tot), TS = 8.5, TL = 10.5;
+      if (b.title) { need(30); text(M, y - 9, b.title, SZ, { bold: true }); y -= 15; }
+      const head = () => { need(24); rect(M, y - 16, CW, 16, "16273a"); let x = M; b.headers.forEach((h, i) => { text(x + 4, y - 11, h, TS, { bold: true, color: "ffffff" }); x += ws[i]; }); y -= 16; };
+      head();
+      b.rows.forEach(r => {
+        const cl = r.map((c, i) => pdfWrap(c, ws[i] - 8, TS, b.statusCol === i));
+        const n = Math.max(...cl.map(l => l.length)), h = n * TL + 6;
+        if (y - h < BOT) { newPage(); head(); }
+        let x = M;
+        r.forEach((c, i) => { if (b.statusCol === i && fillFor[c]) rect(x, y - h, ws[i], h, fillFor[c]); x += ws[i]; });
+        x = M; cl.forEach((lines, i) => { lines.forEach((l, k) => text(x + 4, y - 10 - k * TL, l, TS, { bold: b.statusCol === i })); x += ws[i]; });
+        y -= h; hline(M, M + CW, y);
+      });
+      y -= 8;
+    }
+  }
+  // footers, then the file itself
+  pages.forEach((p, i) => { ops = p; text(M, 28, String(model.footer || model.title).slice(0, 90), 7.5, { color: "888888" }); const s = `Page ${i + 1} of ${pages.length}`; text(PW - M - pdfW(s, 7.5, false), 28, s, 7.5, { color: "888888" }); });
+  const objs = [];   // 1 catalog, 2 pages, 3-5 fonts, then content + page pairs
+  objs[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+  objs[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+  objs[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+  objs[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>";
+  const kids = [];
+  pages.forEach((p, i) => {
+    const cid = 6 + i * 2, pid = 7 + i * 2, stream = p.join("\n");
+    objs[cid] = { stream };
+    objs[pid] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${cid} 0 R >>`;
+    kids.push(`${pid} 0 R`);
+  });
+  objs[2] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${pages.length} >>`;
+  const parts = [Buffer.from("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", "latin1")], offs = [];
+  let pos = parts[0].length;
+  for (let i = 1; i < objs.length; i++) {
+    const o = objs[i];
+    const buf = typeof o === "string" ? Buffer.from(`${i} 0 obj\n${o}\nendobj\n`, "latin1")
+      : Buffer.concat([Buffer.from(`${i} 0 obj\n<< /Length ${Buffer.byteLength(o.stream, "latin1")} >>\nstream\n`, "latin1"), Buffer.from(o.stream, "latin1"), Buffer.from("\nendstream\nendobj\n", "latin1")]);
+    offs[i] = pos; pos += buf.length; parts.push(buf);
+  }
+  let xref = `xref\n0 ${objs.length}\n0000000000 65535 f \n`;
+  for (let i = 1; i < objs.length; i++) xref += String(offs[i]).padStart(10, "0") + " 00000 n \n";
+  parts.push(Buffer.from(xref + `trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${pos}\n%%EOF\n`, "latin1"));
+  return Buffer.concat(parts);
+}
+
+// The Excel versions
+async function exhibitsXlsx(d) {
+  const head = ["Exhibit", "Belongs to", "Title", "Description", "Status", "Referenced in", "Found at", "Notes"].map(v => ({ v, s: "head" }));
+  const rows = [head].concat(d.exhibits.map(r => [{ v: (r.level ? "↳ " : "") + r.ref, s: "bold" }, r.parent, r.title, r.description, { v: r.status, s: statusStyle(r.status) }, r.referenced_in, r.found_at, r.note]));
+  const sum = [[{ v: "PSA exhibit checklist", s: "title" }], [{ v: d.agreement_title, s: "note" }], [""],
+    [{ v: "Files read", s: "bold" }, d.files.join("\n")], [{ v: "Prepared", s: "bold" }, todayLabel()], [""],
+    [{ v: "Status", s: "head" }, { v: "Count", s: "head" }],
+    [{ v: "Present", s: "present" }, String(d.counts.Present)], [{ v: "To be attached", s: "tobe" }, String(d.counts["To be attached"])], [{ v: "Missing", s: "missing" }, String(d.counts.Missing)], [""],
+    [{ v: "Summary", s: "bold" }, d.summary]];
+  return buildXlsx([{ name: "Exhibit checklist", widths: [16, 14, 38, 52, 16, 26, 22, 40], rows, freeze: 1, filter: 1 }, { name: "Summary", widths: [20, 70], rows: sum }]);
+}
+async function abstractXlsx(d) {
+  const abs = [[{ v: "Section", s: "head" }, { v: "Term", s: "head" }, { v: "Detail", s: "head" }, { v: "Reference", s: "head" }]];
+  d.sections.forEach(s => { s.items.forEach(i => abs.push([{ v: s.title, s: "band" }, { v: i.label, s: "bold" }, i.value, { v: i.ref, s: "note" }])); });
+  const sheets = [{ name: "Abstract", widths: [26, 32, 70, 22], rows: abs, freeze: 1, filter: 1 }];
+  const tabs = d.sections.filter(s => s.table);
+  tabs.forEach(s => sheets.push({ name: (s.table_title || s.title), widths: s.table.headers.map(() => 24), freeze: 1,
+    rows: [s.table.headers.map(v => ({ v, s: "head" }))].concat(s.table.rows) }));
+  const ov = [[{ v: d.title || "Lease abstract", s: "title" }], [{ v: "Files read: " + d.files.join(", "), s: "note" }], [{ v: "Prepared " + todayLabel(), s: "note" }], [""], [{ v: "Summary", s: "bold" }, d.summary]];
+  if (d.notable.length) { ov.push([""], [{ v: "Notable terms", s: "head" }, { v: "Why it matters", s: "head" }, { v: "Reference", s: "head" }]); d.notable.forEach(n => ov.push([{ v: n.term, s: "bold" }, n.why, { v: n.ref, s: "note" }])); }
+  sheets.unshift({ name: "Overview", widths: [30, 80, 22], rows: ov });
+  if (d.answers.length) sheets.splice(1, 0, { name: "Questions", widths: [44, 80, 22], freeze: 1,
+    rows: [[{ v: "Question", s: "head" }, { v: "Answer", s: "head" }, { v: "Reference", s: "head" }]].concat(d.answers.map(a => [{ v: a.question, s: "bold" }, a.answer, { v: a.ref, s: "note" }])) });
+  return buildXlsx(sheets);
+}
+
+const baseName = (files, fallback) => String((files && files[0]) || fallback).replace(/\.[A-Za-z0-9]{2,5}$/, "").slice(0, 80);
+const TOOL_FILE_MIME = { xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", pdf: "application/pdf" };
+async function buildToolFile(tool, format, raw) {
+  let data, model, xlsx, label;
+  if (tool === "exhibits") { data = normalizeExhibits(raw); model = exhibitsModel(data); xlsx = exhibitsXlsx; label = "PSA exhibit checklist"; }
+  else { data = normalizeAbstract(raw); model = abstractModel(data); xlsx = abstractXlsx; label = "Lease abstract"; }
+  const stamp = baseName(data.files, tool === "exhibits" ? "PSA" : "lease");
+  model.footer = `${label} – ${stamp}`;
+  const buf = format === "xlsx" ? await xlsx(data) : format === "docx" ? await buildDocx(model) : buildPdf(model);
+  return { buf, name: safeFilename(`${label} - ${stamp}`, format) };
+}
+app.post("/api/tools/file", requireAuth, async (req, res) => {
+  const { tool, format, attachTo } = req.body || {};
+  if (!["exhibits", "lease"].includes(tool) || !["xlsx", "docx", "pdf"].includes(format)) return res.status(400).json({ error: "Unknown tool or format" });
+  try {
+    let project = null;
+    if (attachTo) {
+      if (!ID_RE.test(String(attachTo))) return res.status(400).json({ error: "Invalid project" });
+      if (!r2Enabled) return res.status(503).json({ error: "File storage is not configured on the server yet." });
+      project = await getProjectOwner(String(attachTo));
+      if (!project || !(await canReadProjectDb(req.user, project))) return res.status(404).json({ error: "Project not found" });
+      if (!canEditCritical(req.user, project)) return res.status(403).json({ error: "You don't have permission to add files to this project" });
+    }
+    const { buf, name } = await buildToolFile(tool, format, req.body.data);
+    if (!project) {
+      res.setHeader("Content-Type", TOOL_FILE_MIME[format]);
+      res.setHeader("Content-Disposition", `attachment; filename="${name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+      return res.send(buf);
+    }
+    const key = `projects/${project.id}/${crypto.randomUUID()}.${format}`;
+    await r2.send(new PutObjectCommand({ Bucket: R2_BUCKET, Key: key, Body: buf, ContentType: TOOL_FILE_MIME[format] }));
+    const client = await pool.connect();
+    let filesJson;
+    try {
+      await client.query("BEGIN");
+      const cur = await client.query("SELECT files FROM projects WHERE id=$1 FOR UPDATE", [project.id]);
+      let list = []; try { list = JSON.parse(cur.rows[0]?.files || "[]"); } catch (e) {}
+      if (!Array.isArray(list)) list = [];
+      if (list.length >= MAX_PROJECT_FILES) { await client.query("ROLLBACK"); await r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key })).catch(() => {}); return res.status(400).json({ error: "This project already has the maximum number of files" }); }
+      list.push({ key, name, size: buf.length });
+      filesJson = cleanProjectFiles(project.id, list);
+      await client.query("UPDATE projects SET files=$1 WHERE id=$2", [filesJson, project.id]);
+      await client.query("COMMIT");
+    } catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; } finally { client.release(); }
+    let notes = null;
+    if (isOtherEditor(req.user, project)) { try { notes = await recordSupervisorEdit(req.user, project.id, [`added “${name}” to the project files (from Tools)`], "the project files"); } catch (e) { console.error("journal log failed:", e.message); } }
+    res.json({ ok: true, files: filesJson, name, ...(notes ? { notes: JSON.stringify(notes) } : {}) });
+  } catch (e) { console.error("Tool file failed:", e); res.status(500).json({ error: "Could not build that file" }); }
 });
 
 app.get("*", (req, res) => {
