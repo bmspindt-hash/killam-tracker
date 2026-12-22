@@ -2352,6 +2352,59 @@ app.post("/api/tools/lease-abstract", requireAuth, runTool(async (req, files) =>
   return { ok: true, result };
 }));
 
+// ── Tool 3: Critical dates reader (the same reader as a project's "Read contract", without needing a project) ──
+const DATE_GROUPS = [["fixed", "Fixed calendar dates"], ["event", "Event-triggered deadlines"], ["post", "Post-closing / survival periods"]];
+const PARTY_LABELS = { seller: "Seller", buyer: "Buyer", landlord: "Landlord", tenant: "Tenant", property: "Property", title_company: "Title company", plat_name: "Plat name" };
+app.post("/api/tools/critical-dates", requireAuth, runTool(async (req, files) => {
+  const mode = req.body && req.body.mode === "lease" ? "lease" : "psa";
+  const content = await toolContent(files);
+  content.push({ type: "text", text: mode === "lease" ? LEASE_PROMPT : PSA_PROMPT });
+  const input = await callReader(content, toolFor(mode), 12000);
+  const dates = normalizePsaDates(input.dates);
+  const work = mode === "lease" ? normalizeLandlordWork(input.landlord_work) : [];
+  if (!dates || (!dates.length && !work.length)) { const e = new Error("No dates were found in that document"); e.status = 422; throw e; }
+  return { ok: true, result: { mode, dates, work, parties: cleanDealInfo(input.parties), summary: tStr(input.summary, 600), files: files.map(f => tStr(f.originalname, 200)) } };
+}));
+// What the page sends back for a download: dates already worked out (a "calc" date needs its base date, and weekend/holiday rolling).
+function normalizeDatesOut(raw) {
+  raw = raw && typeof raw === "object" ? raw : {};
+  const rows = (Array.isArray(raw.rows) ? raw.rows : []).slice(0, 120).filter(r => r && typeof r === "object").map(r => ({
+    group: DATE_GROUPS.some(g => g[0] === r.group) ? r.group : "event", label: tStr(r.label, 160), date: /^\d{4}-\d{2}-\d{2}$/.test(String(r.date || "")) ? r.date : "",
+    rule: tStr(r.rule, 200), party: tStr(r.party, 80), source: tStr(r.source, 300), note: tStr(r.note, 700), moved: tStr(r.moved, 120) })).filter(r => r.label);
+  const parties = {}; Object.keys(PARTY_LABELS).forEach(k => { const v = tStr(raw.parties && raw.parties[k], 400); if (v) parties[k] = v; });
+  return { mode: raw.mode === "lease" ? "lease" : "psa", summary: tStr(raw.summary, 600), parties, rows,
+           work: (Array.isArray(raw.work) ? raw.work : []).slice(0, 80).filter(w => w && typeof w === "object").map(w => ({ label: tStr(w.label, 200), note: tStr(w.note, 2000), source: tStr(w.source, 300) })).filter(w => w.label),
+           files: Array.isArray(raw.files) ? raw.files.slice(0, TOOL_MAX_FILES).map(f => tStr(f, 200)) : [] };
+}
+const niceDay = (iso) => { if (!iso) return ""; const d = new Date(iso + "T00:00:00Z"); return d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }); };
+function datesRowsByGroup(d) {
+  return DATE_GROUPS.map(([k, label]) => ({ key: k, label, rows: d.rows.filter(r => r.group === k).sort((a, b) => !a.date && !b.date ? 0 : !a.date ? 1 : !b.date ? -1 : a.date < b.date ? -1 : a.date > b.date ? 1 : 0) })).filter(g => g.rows.length);
+}
+function datesModel(d) {
+  const blocks = [], pk = Object.keys(d.parties);
+  if (pk.length) { blocks.push({ t: "h", text: d.mode === "lease" ? "Landlord, tenant and property" : "Parties and property" }); blocks.push({ t: "kv", rows: pk.map(k => ({ label: PARTY_LABELS[k], value: d.parties[k], ref: "" })) }); }
+  if (d.summary) blocks.push({ t: "p", text: d.summary });
+  datesRowsByGroup(d).forEach(g => {
+    blocks.push({ t: "h", text: g.label });
+    blocks.push({ t: "table", headers: ["Date", "Item", "Responsible", "How it is set", "Source and notes"], weights: [17, 27, 13, 20, 23],
+      rows: g.rows.map(r => [(r.date ? niceDay(r.date) : "No date yet") + (r.moved ? "\n(" + r.moved + ")" : ""), r.label, r.party, r.rule, [r.source, r.note].filter(Boolean).join("\n")]) });
+  });
+  if (d.work.length) { blocks.push({ t: "h", text: "Landlord's work" }); blocks.push({ t: "table", headers: ["Item", "What the lease requires", "Source"], weights: [28, 52, 20], rows: d.work.map(w => [w.label, w.note, w.source]) }); }
+  return { title: "Critical dates", subtitle: [d.files.join(", "), "Prepared " + todayLabel()].filter(Boolean).join("  ·  "), landscape: true, blocks };
+}
+async function datesXlsx(d) {
+  const head = ["Group", "Date", "Day", "Item", "Responsible", "How it is set", "Source", "Notes"].map(v => ({ v, s: "head" }));
+  const rows = [head];
+  datesRowsByGroup(d).forEach(g => g.rows.forEach(r => rows.push([{ v: g.label, s: "band" }, r.date ? { v: r.date.slice(5, 7) + "/" + r.date.slice(8) + "/" + r.date.slice(0, 4), s: "bold" } : "No date yet", r.date ? niceDay(r.date).split(",")[0] : "", r.label, r.party, r.rule, r.source, [r.note, r.moved ? "(" + r.moved + ")" : ""].filter(Boolean).join(" ")])));
+  const sheets = [{ name: "Critical dates", widths: [28, 13, 8, 40, 18, 32, 26, 44], rows, freeze: 1, filter: 1 }];
+  const ov = [[{ v: "Critical dates", s: "title" }], [{ v: "Files read: " + d.files.join(", "), s: "note" }], [{ v: "Prepared " + todayLabel(), s: "note" }]];
+  if (d.summary) ov.push([""], [{ v: "Summary", s: "bold" }, d.summary]);
+  const pk = Object.keys(d.parties); if (pk.length) { ov.push([""]); pk.forEach(k => ov.push([{ v: PARTY_LABELS[k], s: "bold" }, d.parties[k]])); }
+  sheets.unshift({ name: "Overview", widths: [24, 90], rows: ov });
+  if (d.work.length) sheets.push({ name: "Landlord's work", widths: [34, 80, 28], freeze: 1, rows: [["Item", "What the lease requires", "Source"].map(v => ({ v, s: "head" }))].concat(d.work.map(w => [{ v: w.label, s: "bold" }, w.note, w.source])) });
+  return buildXlsx(sheets);
+}
+
 // ── Building the downloads ────────────────────────────────────────
 const xmlEsc = (s) => String(s == null ? "" : s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const colName = (i) => { let s = ""; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
@@ -2612,15 +2665,16 @@ const TOOL_FILE_MIME = { xlsx: "application/vnd.openxmlformats-officedocument.sp
 async function buildToolFile(tool, format, raw) {
   let data, model, xlsx, label;
   if (tool === "exhibits") { data = normalizeExhibits(raw); model = exhibitsModel(data); xlsx = exhibitsXlsx; label = "PSA exhibit checklist"; }
+  else if (tool === "dates") { data = normalizeDatesOut(raw); model = datesModel(data); xlsx = datesXlsx; label = "Critical dates"; }
   else { data = normalizeAbstract(raw); model = abstractModel(data); xlsx = abstractXlsx; label = "Lease abstract"; }
-  const stamp = baseName(data.files, tool === "exhibits" ? "PSA" : "lease");
+  const stamp = baseName(data.files, tool === "lease" ? "lease" : "contract");
   model.footer = `${label} – ${stamp}`;
   const buf = format === "xlsx" ? await xlsx(data) : format === "docx" ? await buildDocx(model) : buildPdf(model);
   return { buf, name: safeFilename(`${label} - ${stamp}`, format) };
 }
 app.post("/api/tools/file", requireAuth, async (req, res) => {
   const { tool, format, attachTo } = req.body || {};
-  if (!["exhibits", "lease"].includes(tool) || !["xlsx", "docx", "pdf"].includes(format)) return res.status(400).json({ error: "Unknown tool or format" });
+  if (!["exhibits", "lease", "dates"].includes(tool) || !["xlsx", "docx", "pdf"].includes(format)) return res.status(400).json({ error: "Unknown tool or format" });
   try {
     let project = null;
     if (attachTo) {
