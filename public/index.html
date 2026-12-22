@@ -82,6 +82,8 @@ button:hover{opacity:.85;}
 .btn-blue.navActive{background:var(--gold) !important;color:var(--on-gold) !important;border-color:var(--gold2) !important;font-weight:700;}
 .btn-team.navActive{box-shadow:0 0 0 2px var(--gold);}
 #mobileMenu nav a.navActive{background:rgba(184,146,79,.22);border-left:4px solid var(--gold);padding-left:16px !important;}
+@keyframes toolspin{to{transform:rotate(360deg);}}
+.toolCard:hover{border-color:var(--gold) !important;box-shadow:0 2px 10px rgba(0,0,0,.12);}
 .btn-ghost{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.4);padding:8px 16px;}
 .btn-white{background:var(--card);color:var(--ink);border:1px solid #fff;padding:8px 16px;}
 #header{background:var(--header-bg);color:#fff;padding:18px 20px;
@@ -265,6 +267,7 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
     <a id="mobileTeamLink" onclick="showTeam();toggleMobileMenu();" style="display:none;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);background:#6a1b9a;"><i class="ti ti-users" style="font-size:18px;color:var(--gold);"></i> Team</a>
     <a onclick="showThisWeek();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-calendar-week" style="font-size:18px;color:var(--gold);"></i> This Week</a>
     <a onclick="showContacts();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-address-book" style="font-size:18px;color:var(--gold);"></i> Contacts</a>
+    <a onclick="showTools();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-tools" style="font-size:18px;color:var(--gold);"></i> Tools</a>
     <a onclick="openSettings();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-settings" style="font-size:18px;color:var(--gold);"></i> Settings</a>
   </nav>
   <div style="padding:20px;margin-top:auto;border-top:1px solid rgba(255,255,255,.1);">
@@ -371,6 +374,7 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
       <button id="btnTeam" class="btn-team" style="display:none;"><i class="ti ti-users"></i> Team</button>
       <button id="btnThisWeek" class="btn-blue"><i class="ti ti-calendar-week"></i> This week</button>
       <button id="btnContacts" class="btn-blue"><i class="ti ti-address-book"></i> Contacts</button>
+      <button id="btnTools" class="btn-blue"><i class="ti ti-tools"></i> Tools</button>
       <button id="btnSettings" class="btn-blue" title="Settings" aria-label="Settings" style="padding:8px 12px;"><i class="ti ti-settings"></i></button>
       <span id="userChip" style="display:none;color:#fff;font-size:11px;opacity:.85;align-self:center;white-space:nowrap;"></span>
       <button id="btnLogout" class="btn-ghost" style="border-color:rgba(255,100,100,.5);"><i class="ti ti-logout"></i> Sign out</button>
@@ -671,6 +675,15 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
     <button id="btnTeamBack" class="btn-ghost"><i class="ti ti-arrow-left"></i> Back to projects</button>
   </div>
   <div id="teamBody"></div>
+</div>
+
+<!-- TOOLS VIEW -->
+<div id="toolsView" class="view" style="display:none;">
+  <div style="background:var(--navy);color:#fff;padding:14px 20px;border-radius:4px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+    <h3 id="toolsTitle" style="color:#fff;font-weight:500;font-size:16px;"><i class="ti ti-tools"></i> Tools</h3>
+    <div style="display:flex;gap:8px;"><button id="btnToolsBack" class="btn-ghost"><i class="ti ti-arrow-left"></i> Back to projects</button></div>
+  </div>
+  <div id="toolsBody"></div>
 </div>
 
 <!-- CONTACTS VIEW -->
@@ -2123,13 +2136,13 @@ let formKeysToDelete   = [];     // already-saved files the user removed; delete
 
 // Which kind of file? Works on a filename or a storage key (both end in the extension).
 function fileExt(nameOrKey){
-  const m = /\.(pdf|docx|doc|jpg|png)$/i.exec(nameOrKey || "");
+  const m = /\.(pdf|docx|doc|jpg|png|xlsx)$/i.exec(nameOrKey || "");
   return m ? m[1].toLowerCase() : "";
 }
 function fileIconHtml(nameOrKey, extraStyle){
   const ext   = fileExt(nameOrKey);
-  const icon  = ext==="pdf" ? "ti-file-type-pdf" : ext==="docx" ? "ti-file-type-docx" : ext==="doc" ? "ti-file-type-doc" : (ext==="jpg"||ext==="png") ? "ti-photo" : "ti-file";
-  const color = ext==="pdf" ? "#e57373" : (ext==="jpg"||ext==="png") ? "#66bb6a" : "#5b9bd5";     // red for PDF, Word-blue for .doc/.docx
+  const icon  = ext==="pdf" ? "ti-file-type-pdf" : ext==="docx" ? "ti-file-type-docx" : ext==="doc" ? "ti-file-type-doc" : (ext==="jpg"||ext==="png") ? "ti-photo" : ext==="xlsx" ? "ti-file-spreadsheet" : "ti-file";
+  const color = ext==="pdf" ? "#e57373" : (ext==="jpg"||ext==="png"||ext==="xlsx") ? "#66bb6a" : "#5b9bd5";     // red for PDF, Word-blue for .doc/.docx
   return `<i class="ti ${icon}" style="font-size:14px;color:${color};${extraStyle||""}"></i>`;
 }
 
@@ -4259,12 +4272,12 @@ let editingContactId = null;
 let pickerCallback   = null;
 
 // ── View management ───────────────────────────────────────────
-const ALL_VIEWS = ["projectBoardView","projectDetailView","thisWeekView","activeView","dashboardView","contactsView","projectsView","teamView"];
+const ALL_VIEWS = ["projectBoardView","projectDetailView","thisWeekView","activeView","dashboardView","contactsView","toolsView","projectsView","teamView"];
 
 // Which menu button belongs to which page. The current page's button turns gold.
 const NAV_OF_VIEW = { dashboardView:"btnDashboard", projectBoardView:"btnProjects", projectDetailView:"btnProjects", projectsView:"btnProjects",
-  thisWeekView:"btnThisWeek", contactsView:"btnContacts", teamView:"btnTeam" };
-const MOBILE_NAV_FN = { showDashboard:"btnDashboard", showProjectBoard:"btnProjects", showTeam:"btnTeam", showThisWeek:"btnThisWeek", showContacts:"btnContacts" };
+  thisWeekView:"btnThisWeek", contactsView:"btnContacts", toolsView:"btnTools", teamView:"btnTeam" };
+const MOBILE_NAV_FN = { showDashboard:"btnDashboard", showProjectBoard:"btnProjects", showTeam:"btnTeam", showThisWeek:"btnThisWeek", showContacts:"btnContacts", showTools:"btnTools" };
 function syncNav(){
   const view = Object.keys(NAV_OF_VIEW).find(id=>{ const el=document.getElementById(id); return el && el.style.display!=="none" && el.style.display!==""; });
   const cur = view ? NAV_OF_VIEW[view] : "";
@@ -4290,6 +4303,223 @@ function showThisWeek(){
   document.getElementById("thisWeekView").style.display = "block";
   document.getElementById("activeView").style.display   = "block";
   render();
+}
+
+// ── Tools ─────────────────────────────────────────────────────
+// Team-wide helpers that read an uploaded document. Results stay in this page (nothing is saved) unless the person
+// attaches the Excel / Word / PDF file to a project.
+const TOOL_LIST = [
+  { id:"exhibits", icon:"ti-list-check", title:"PSA exhibit checklist", blurb:"Upload a purchase and sale agreement (and its exhibits). Get every exhibit and exhibit-to-exhibit, what it is, and whether it is present, to be attached, or missing.", out:"Excel checklist" },
+  { id:"lease",    icon:"ti-file-description", title:"Lease abstract", blurb:"Upload a lease. Get a standard commercial abstract: parties, term, rent, options, expenses, defaults and more. Ask your own specific questions too.", out:"On screen, Word, Excel, PDF" }
+];
+const toolState = { exhibits:{ files:[], busy:false, result:null, startedAt:0 }, lease:{ files:[], questions:"", busy:false, result:null, startedAt:0, asking:false, followUp:"" } };
+let toolOpen = "", toolTimer = null, toolAbort = null;
+const TOOL_STATUS_STYLE = { "Present":["#d9f2e3","#1b6b3a"], "To be attached":["#fff0cc","#8a5a00"], "Missing":["#fbd9d9","#a32d2d"] };
+
+function showTools(id){
+  hideAllViews();
+  document.getElementById("toolsView").style.display = "block";
+  toolOpen = (typeof id==="string" && TOOL_LIST.some(t=>t.id===id)) ? id : "";
+  renderTools();
+}
+function renderTools(){
+  const el = document.getElementById("toolsBody"); if(!el) return;
+  document.getElementById("toolsTitle").innerHTML = '<i class="ti ti-tools"></i> ' + (toolOpen ? escapeHtml(TOOL_LIST.find(t=>t.id===toolOpen).title) : "Tools");
+  document.getElementById("btnToolsBack").innerHTML = toolOpen ? '<i class="ti ti-arrow-left"></i> All tools' : '<i class="ti ti-arrow-left"></i> Back to projects';
+  if(!toolOpen){
+    el.innerHTML = '<p style="font-size:13px;color:var(--text2);margin:0 0 14px;max-width:720px;">Tools for the whole team. Each one reads a document you upload and gives you a finished result. Nothing is kept unless you attach it to a project.</p>'
+      + '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;">'
+      + TOOL_LIST.map(t=>`<button type="button" class="toolCard" onclick="showTools('${t.id}')" style="text-align:left;text-transform:none;letter-spacing:0;font-size:13px;font-weight:500;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:18px;cursor:pointer;display:flex;flex-direction:column;gap:8px;">
+          <span style="font-size:26px;color:var(--gold);"><i class="ti ${t.icon}"></i></span>
+          <span style="font-size:15px;font-weight:700;color:var(--ink);">${escapeHtml(t.title)}</span>
+          <span style="font-size:12px;color:var(--text2);line-height:1.5;">${escapeHtml(t.blurb)}</span>
+          <span style="font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);">Gives you: ${escapeHtml(t.out)}</span></button>`).join("")
+      + '<div style="border:1px dashed var(--border);border-radius:10px;padding:18px;color:var(--muted);font-size:12px;display:flex;align-items:center;justify-content:center;text-align:center;min-height:120px;">More tools to follow</div></div>';
+    return;
+  }
+  el.innerHTML = toolOpen==="exhibits" ? exhibitsToolHtml() : leaseToolHtml();
+  toolWireDrop();
+}
+function toolBack(){ if(toolOpen){ showTools(); } else showProjectBoard(); }
+
+// A drop zone plus the chosen files, shared by both tools.
+function toolPickerHtml(id, multiple, hint){
+  const st = toolState[id], names = st.files.map((f,i)=>`<span style="display:inline-flex;align-items:center;gap:6px;background:var(--cream);border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--ink);"><i class="ti ti-file"></i>${escapeHtml(f.name)} <span style="color:var(--muted);font-size:10px;">${Math.max(1,Math.round(f.size/1024))} KB</span>${st.busy?"":`<button type="button" onclick="toolRemoveFile('${id}',${i})" title="Remove" style="background:none;border:none;padding:0 0 0 2px;cursor:pointer;color:#a32d2d;font-size:12px;">✕</button>`}</span>`).join("");
+  return `<div id="toolDrop" data-tool="${id}" style="border:2px dashed var(--border);border-radius:10px;padding:18px;text-align:center;background:var(--card2);">
+      <div style="font-size:13px;font-weight:600;color:var(--ink);margin-bottom:4px;"><i class="ti ti-upload"></i> ${multiple?"Drop files here":"Drop the file here"} or</div>
+      <button type="button" class="btn-blue" onclick="document.getElementById('toolFileInput').click()" ${st.busy?"disabled":""}><i class="ti ti-paperclip"></i> Choose ${multiple?"files":"a file"}</button>
+      <input id="toolFileInput" type="file" accept=".pdf,.docx,application/pdf" ${multiple?"multiple":""} style="display:none;" onchange="toolAddFiles('${id}',this)">
+      <div style="font-size:11px;color:var(--muted);margin-top:8px;">${hint}</div>
+      ${names?`<div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:12px;">${names}</div>`:""}</div>`;
+}
+function toolWireDrop(){
+  const z = document.getElementById("toolDrop"); if(!z) return;
+  const id = z.dataset.tool;
+  ["dragenter","dragover"].forEach(ev=>z.addEventListener(ev,e=>{ e.preventDefault(); z.style.borderColor="var(--gold)"; }));
+  ["dragleave","drop"].forEach(ev=>z.addEventListener(ev,e=>{ e.preventDefault(); z.style.borderColor="var(--border)"; }));
+  z.addEventListener("drop",e=>{ if(!toolState[id].busy) toolAcceptFiles(id,[...(e.dataTransfer.files||[])]); });
+}
+function toolAddFiles(id, input){ const fs = [...(input.files||[])]; input.value = ""; toolAcceptFiles(id, fs); }
+function toolAcceptFiles(id, fs){
+  const st = toolState[id], max = id==="exhibits" ? 6 : 1, bad = [];
+  fs.forEach(f=>{
+    if(!/\.(pdf|docx)$/i.test(f.name)){ bad.push(f.name+" (only PDF or Word .docx)"); return; }
+    if(f.size > 15*1024*1024){ bad.push(f.name+" (over 15 MB)"); return; }
+    if(max===1) st.files = [f]; else if(st.files.length < max && !st.files.some(x=>x.name===f.name && x.size===f.size)) st.files.push(f);
+  });
+  if(bad.length) toast("Skipped: "+bad.join(", "),"#b26a00");
+  if(id==="exhibits" && st.files.reduce((s,f)=>s+f.size,0) > 24*1024*1024){ st.files.pop(); toast("Those files add up to more than 24 MB","#c0392b"); }
+  st.result = null; if(id==="lease"){ st.asking = false; }
+  renderTools();
+}
+function toolRemoveFile(id, i){ toolState[id].files.splice(i,1); toolState[id].result = null; renderTools(); }
+function toolBusyHtml(label){
+  return `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;"><span style="font-size:13px;color:var(--ink);font-weight:600;"><i class="ti ti-loader-2" style="animation:toolspin 1s linear infinite;display:inline-block;"></i> ${label} <span id="toolElapsed">0s</span></span><button type="button" class="btn-ghost" style="background:#888;border-color:#888;" onclick="toolCancel()">Cancel</button><span style="font-size:11px;color:var(--muted);">Long documents can take a few minutes. You can leave this page open.</span></div>`;
+}
+function toolStartClock(st){
+  st.startedAt = Date.now(); clearInterval(toolTimer);
+  toolTimer = setInterval(()=>{ const e = document.getElementById("toolElapsed"); if(e){ const s = Math.round((Date.now()-st.startedAt)/1000); e.textContent = s>=60 ? Math.floor(s/60)+"m "+(s%60)+"s" : s+"s"; } }, 1000);
+}
+function toolCancel(){ if(toolAbort) toolAbort.abort(); }
+async function toolPost(path, fd){
+  toolAbort = new AbortController();
+  try{
+    const res = await fetch(API+path, { method:"POST", headers:{Authorization:"Bearer "+getToken()}, body:fd, signal:toolAbort.signal });
+    if(res.status===401){ localStorage.removeItem("kd_token"); showLoginScreen(); throw new Error("Session expired — please sign in again"); }
+    let j = {}; try{ j = await res.json(); }catch(e){}
+    if(!res.ok || !j.ok) throw new Error(j.error || "Could not read that file");
+    return j;
+  } finally { clearInterval(toolTimer); toolAbort = null; }
+}
+const toolActionBtnStyle = "padding:8px 16px;";
+function toolResultActions(id){
+  const projects = [...(state.projects||[])].sort((a,b)=>(a.name||"").localeCompare(b.name||""));
+  const main = id==="exhibits" ? "xlsx" : "docx";
+  const fmts = [["xlsx","Excel","ti-file-spreadsheet"],["docx","Word","ti-file-type-doc"],["pdf","PDF","ti-file-type-pdf"]].sort((a,b)=>(a[0]===main?-1:b[0]===main?1:0));
+  return `<div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-top:14px;">
+    <div style="font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:8px;">Download</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;">${fmts.map(([f,l,ic],i)=>`<button type="button" class="${i===0?"btn-gold":"btn-blue"}" style="${toolActionBtnStyle}" onclick="toolDownload('${id}','${f}',this)"><i class="ti ${ic}"></i> ${l}</button>`).join("")}</div>
+    <div style="font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:14px 0 8px;">Or attach to a project</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+      <select id="toolAttachProject" style="width:auto;min-width:240px;max-width:100%;border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--field);color:var(--text);font-family:inherit;font-size:13px;box-sizing:border-box;"><option value="">Choose a project…</option>${projects.map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.name||"(unnamed)")}${p.address?" — "+escapeHtml(p.address):""}</option>`).join("")}</select>
+      <select id="toolAttachFormat" style="width:auto;border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--field);color:var(--text);font-family:inherit;font-size:13px;box-sizing:border-box;">${fmts.map(([f,l])=>`<option value="${f}">${l}</option>`).join("")}</select>
+      <button type="button" class="btn-blue" style="${toolActionBtnStyle}" onclick="toolAttach('${id}',this)"><i class="ti ti-paperclip"></i> Attach</button></div></div>`;
+}
+function toolPayload(id){ return id==="exhibits" ? toolState.exhibits.result : { ...toolState.lease.result, answers:[...(toolState.lease.result.answers||[])] }; }
+async function toolDownload(id, fmt, btn){
+  const st = toolState[id]; if(!st.result) return;
+  const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader-2"></i> Preparing…';
+  try{
+    const res = await fetch(API+"/api/tools/file", { method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer "+getToken()}, body:JSON.stringify({tool:id,format:fmt,data:toolPayload(id)}) });
+    if(!res.ok){ let j={}; try{ j=await res.json(); }catch(e){} throw new Error(j.error||"Could not build that file"); }
+    const cd = res.headers.get("content-disposition")||"", m = /filename\*=UTF-8''([^;]+)/i.exec(cd), name = m ? decodeURIComponent(m[1]) : (id+"."+fmt);
+    const blob = await res.blob(), url = URL.createObjectURL(blob), a = document.createElement("a");
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 4000);
+  }catch(e){ toast("⚠ "+e.message,"#c0392b"); }
+  btn.disabled = false; btn.innerHTML = old;
+}
+async function toolAttach(id, btn){
+  const st = toolState[id], pid = (document.getElementById("toolAttachProject")||{}).value, fmt = (document.getElementById("toolAttachFormat")||{}).value;
+  if(!st.result) return;
+  if(reviewing){ toast("Read-only while reviewing","#c0392b"); return; }
+  if(!pid){ toast("Choose a project first","#c0392b"); return; }
+  const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<i class="ti ti-loader-2"></i> Attaching…';
+  try{
+    const res = await fetch(API+"/api/tools/file", { method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer "+getToken()}, body:JSON.stringify({tool:id,format:fmt,data:toolPayload(id),attachTo:pid}) });
+    let j={}; try{ j=await res.json(); }catch(e){}
+    if(!res.ok || !j.ok) throw new Error(j.error||"Could not attach that file");
+    const p = (state.projects||[]).find(x=>x.id===pid); if(p){ p.files = j.files; if(j.notes) crTakeNotes(p, j.notes); }
+    toast("Attached to "+(p?p.name:"the project")+": "+j.name,"#2e7d32");
+  }catch(e){ toast("⚠ "+e.message,"#c0392b"); }
+  btn.disabled = false; btn.innerHTML = old;
+}
+function toolStatusChip(s){ const c = TOOL_STATUS_STYLE[s]||TOOL_STATUS_STYLE.Missing; return `<span style="display:inline-block;background:${c[0]};color:${c[1]};font-weight:700;font-size:11px;padding:2px 10px;border-radius:999px;white-space:nowrap;">${escapeHtml(s)}</span>`; }
+
+// ── Exhibit checklist ──
+function exhibitsToolHtml(){
+  const st = toolState.exhibits, r = st.result;
+  let h = '<p style="font-size:13px;color:var(--text2);margin:0 0 12px;max-width:760px;">Upload the PSA. If the exhibits came as separate files, add them too, so each exhibit can be checked against what you actually have. The checklist covers exhibits that refer to other exhibits.</p>';
+  h += toolPickerHtml("exhibits", true, "PDF or Word (.docx). Up to 6 files, 15 MB each.");
+  if(st.busy) h += toolBusyHtml("Reading the agreement…");
+  else h += `<div style="margin-top:12px;"><button type="button" class="btn-gold" style="padding:9px 22px;" onclick="exhibitsRun()" ${st.files.length?"":"disabled"}><i class="ti ti-list-check"></i> Build checklist</button></div>`;
+  if(r && !st.busy){
+    const c = r.counts;
+    h += `<div style="margin-top:18px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px;">
+      <div style="font-size:15px;font-weight:700;color:var(--ink);">${escapeHtml(r.agreement_title||"Exhibit checklist")}</div>
+      ${r.summary?`<div style="font-size:12px;color:var(--text2);margin-top:4px;">${escapeHtml(r.summary)}</div>`:""}
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;">${["Present","To be attached","Missing"].map(s=>`<span style="display:inline-flex;gap:8px;align-items:center;">${toolStatusChip(s)}<b style="font-size:16px;color:var(--ink);">${c[s]}</b></span>`).join('<span style="width:10px;"></span>')}</div>
+      <div style="overflow-x:auto;"><table id="exhibitsTable" style="width:100%;border-collapse:collapse;font-size:12px;min-width:760px;">
+        <thead><tr style="text-align:left;color:var(--muted);font-size:10px;letter-spacing:.06em;text-transform:uppercase;"><th style="padding:6px 8px;">Exhibit</th><th style="padding:6px 8px;">Title and description</th><th style="padding:6px 8px;">Status</th><th style="padding:6px 8px;">Referenced in</th><th style="padding:6px 8px;">Found at</th><th style="padding:6px 8px;">Notes</th></tr></thead><tbody>
+        ${r.exhibits.map(x=>`<tr style="border-top:1px solid var(--border);vertical-align:top;"><td style="padding:8px;padding-left:${8+Math.min(x.level,3)*18}px;font-weight:700;color:var(--ink);white-space:nowrap;">${x.level?'<span style="color:var(--muted);">↳</span> ':""}${escapeHtml(x.ref)}${x.parent?`<div style="font-weight:500;font-size:10px;color:var(--muted);">in ${escapeHtml(x.parent)}</div>`:""}</td>
+          <td style="padding:8px;"><div style="font-weight:600;color:var(--text);">${escapeHtml(x.title)}</div>${x.description?`<div style="color:var(--text2);margin-top:2px;">${escapeHtml(x.description)}</div>`:""}</td>
+          <td style="padding:8px;">${toolStatusChip(x.status)}</td><td style="padding:8px;color:var(--text2);">${escapeHtml(x.referenced_in)}</td><td style="padding:8px;color:var(--text2);">${escapeHtml(x.found_at)}</td><td style="padding:8px;color:var(--text2);">${escapeHtml(x.note)}</td></tr>`).join("")}
+        </tbody></table></div></div>` + toolResultActions("exhibits");
+  }
+  return h;
+}
+async function exhibitsRun(){
+  const st = toolState.exhibits; if(st.busy || !st.files.length) return;
+  st.busy = true; st.result = null; renderTools(); toolStartClock(st);
+  try{
+    const fd = new FormData(); st.files.forEach(f=>fd.append("files", f, f.name));
+    const j = await toolPost("/api/tools/exhibits", fd);
+    st.result = j.result;
+  }catch(e){ if(e.name!=="AbortError") toast("⚠ "+(e.message||"Could not read that file"),"#c0392b"); }
+  st.busy = false; if(toolOpen==="exhibits") renderTools();
+}
+
+// ── Lease abstract ──
+function leaseToolHtml(){
+  const st = toolState.lease, r = st.result;
+  let h = '<p style="font-size:13px;color:var(--text2);margin:0 0 12px;max-width:760px;">Upload the lease (include amendments in the same file if you have them). You get a standard commercial abstract, plus answers to any specific questions you type below.</p>';
+  h += toolPickerHtml("lease", false, "PDF or Word (.docx), up to 15 MB.");
+  h += `<div style="margin-top:12px;"><label style="font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink);">Specific questions <span style="font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted);">(optional, one per line)</span></label>
+    <textarea id="toolQuestions" rows="3" ${st.busy?"disabled":""} placeholder="e.g. What is the notice period to exercise the renewal option?&#10;Who is responsible for the roof?&#10;Is there a personal guaranty?" style="width:100%;margin-top:6px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--field);color:var(--text);font-family:inherit;font-size:13px;box-sizing:border-box;" oninput="toolState.lease.questions=this.value">${escapeHtml(st.questions)}</textarea></div>`;
+  if(st.busy) h += toolBusyHtml("Reading the lease…");
+  else h += `<div style="margin-top:12px;"><button type="button" class="btn-gold" style="padding:9px 22px;" onclick="leaseRun()" ${st.files.length?"":"disabled"}><i class="ti ti-file-description"></i> Abstract this lease</button></div>`;
+  if(r && !st.busy) h += leaseResultHtml(r);
+  return h;
+}
+function leaseQAHtml(a){ return `<div style="padding:10px 0;border-top:1px solid var(--border);"><div style="font-weight:700;color:var(--ink);font-size:13px;">${escapeHtml(a.question)}</div><div style="margin-top:3px;font-size:13px;color:var(--text);white-space:pre-wrap;">${escapeHtml(a.answer)}</div>${a.ref?`<div style="font-size:11px;color:var(--muted);font-style:italic;margin-top:2px;">${escapeHtml(a.ref)}</div>`:""}</div>`; }
+function leaseResultHtml(r){
+  const st = toolState.lease, card = (inner, extra="")=>`<div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-top:14px;${extra}">${inner}</div>`;
+  const head = (t, ic)=>`<div style="font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--gold);margin-bottom:6px;">${ic?`<i class="ti ${ic}"></i> `:""}${escapeHtml(t)}</div>`;
+  let h = card(`<div style="font-size:16px;font-weight:700;color:var(--ink);">${escapeHtml(r.title||"Lease abstract")}</div>${r.summary?`<div style="font-size:13px;color:var(--text2);margin-top:6px;line-height:1.5;">${escapeHtml(r.summary)}</div>`:""}`);
+  // questions and follow-ups
+  h += card(head("Your questions","ti-help-circle") + ((r.answers||[]).length ? r.answers.map(leaseQAHtml).join("") : '<div style="font-size:12px;color:var(--muted);">No questions asked yet.</div>')
+    + `<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;"><input id="toolFollowUp" type="text" value="${escapeHtml(st.followUp)}" placeholder="Ask another question about this lease…" ${st.asking?"disabled":""} oninput="toolState.lease.followUp=this.value" onkeydown="if(event.key==='Enter'){event.preventDefault();leaseAsk();}" style="flex:1;min-width:220px;border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--field);color:var(--text);font-family:inherit;font-size:13px;box-sizing:border-box;"><button type="button" class="btn-blue" onclick="leaseAsk()" ${st.asking?"disabled":""}>${st.asking?'<i class="ti ti-loader-2"></i> Asking…':'<i class="ti ti-send"></i> Ask'}</button></div>`);
+  if((r.notable||[]).length) h += card(head("Notable terms","ti-alert-triangle") + r.notable.map(n=>`<div style="padding:8px 0;border-top:1px solid var(--border);"><div style="font-weight:700;color:#8a5a00;font-size:13px;">${escapeHtml(n.term)}</div><div style="font-size:12px;color:var(--text);margin-top:2px;">${escapeHtml(n.why)}</div>${n.ref?`<div style="font-size:11px;color:var(--muted);font-style:italic;">${escapeHtml(n.ref)}</div>`:""}</div>`).join(""), "border-color:#e8c97a;");
+  r.sections.forEach(s=>{
+    h += card(head(s.title) + (s.items||[]).map(i=>`<div style="display:grid;grid-template-columns:minmax(130px,230px) 1fr;gap:14px;padding:7px 0;border-top:1px solid var(--border);"><div style="font-weight:700;color:var(--ink);font-size:12px;">${escapeHtml(i.label)}</div><div style="font-size:13px;color:var(--text);">${escapeHtml(i.value)}${i.ref?`<div style="font-size:11px;color:var(--muted);font-style:italic;margin-top:1px;">${escapeHtml(i.ref)}</div>`:""}</div></div>`).join("")
+      + (s.table ? `<div style="margin-top:10px;">${s.table_title?`<div style="font-weight:700;font-size:12px;color:var(--ink);margin-bottom:4px;">${escapeHtml(s.table_title)}</div>`:""}<div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:12px;width:100%;"><thead><tr>${s.table.headers.map(x=>`<th style="text-align:left;padding:6px 8px;background:var(--navy);color:#fff;font-size:11px;">${escapeHtml(x)}</th>`).join("")}</tr></thead><tbody>${s.table.rows.map(row=>`<tr>${row.map(c=>`<td style="padding:6px 8px;border-bottom:1px solid var(--border);">${escapeHtml(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div>` : ""));
+  });
+  return h + toolResultActions("lease");
+}
+async function leaseRun(){
+  const st = toolState.lease; if(st.busy || !st.files.length) return;
+  const qs = st.questions.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(0,15);
+  st.busy = true; st.result = null; renderTools(); toolStartClock(st);
+  try{
+    const fd = new FormData(); fd.append("files", st.files[0], st.files[0].name); fd.append("questions", JSON.stringify(qs));
+    const j = await toolPost("/api/tools/lease-abstract", fd);
+    st.result = j.result;
+  }catch(e){ if(e.name!=="AbortError") toast("⚠ "+(e.message||"Could not read that file"),"#c0392b"); }
+  st.busy = false; if(toolOpen==="lease") renderTools();
+}
+async function leaseAsk(){
+  const st = toolState.lease, q = (st.followUp||"").trim();
+  if(st.asking || !st.result || !st.files.length) return;
+  if(!q){ toast("Type a question first","#c0392b"); return; }
+  st.asking = true; renderTools();
+  try{
+    const fd = new FormData(); fd.append("files", st.files[0], st.files[0].name); fd.append("mode","questions"); fd.append("questions", JSON.stringify([q]));
+    toolAbort = new AbortController();
+    const res = await fetch(API+"/api/tools/lease-abstract", { method:"POST", headers:{Authorization:"Bearer "+getToken()}, body:fd, signal:toolAbort.signal });
+    let j={}; try{ j=await res.json(); }catch(e){}
+    if(!res.ok || !j.ok) throw new Error(j.error||"Could not answer that");
+    st.result.answers = (st.result.answers||[]).concat(j.answers||[]); st.followUp = "";
+  }catch(e){ if(e.name!=="AbortError") toast("⚠ "+e.message,"#c0392b"); }
+  toolAbort = null; st.asking = false; if(toolOpen==="lease") renderTools();
 }
 
 function showContacts(){
@@ -4556,6 +4786,8 @@ document.getElementById("cfSave").onclick = async () => {
 };
 
 document.getElementById("btnContacts").onclick   = showContacts;
+document.getElementById("btnTools").onclick      = ()=>showTools();
+document.getElementById("btnToolsBack").onclick  = toolBack;
 document.getElementById("btnContactsBack").onclick = hideContacts;
 
 // ── Contact Picker ─────────────────────────────────────────────
