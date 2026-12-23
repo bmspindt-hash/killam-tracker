@@ -219,6 +219,17 @@ async function initDB() {
 
     -- Multi-user: who a user is, what they may do, and who owns each record
     ALTER TABLE users     ADD COLUMN IF NOT EXISTS theme      TEXT DEFAULT 'standard';
+    ALTER TABLE users     ADD COLUMN IF NOT EXISTS comps_access BOOLEAN DEFAULT FALSE;
+    CREATE TABLE IF NOT EXISTS comps (
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL, market TEXT DEFAULT '', submarket TEXT DEFAULT '', property_name TEXT DEFAULT '',
+      address TEXT DEFAULT '', property_type TEXT DEFAULT '', lease_type TEXT DEFAULT '', tenant TEXT DEFAULT '', buyer TEXT DEFAULT '',
+      seller TEXT DEFAULT '', sf NUMERIC, acres NUMERIC, rent_psf NUMERIC, nnn_psf NUMERIC, ti_psf NUMERIC, price NUMERIC, price_psf NUMERIC,
+      cap_rate NUMERIC, term_months NUMERIC, escalations TEXT DEFAULT '', concessions TEXT DEFAULT '', comp_date DATE,
+      source TEXT DEFAULT '', source_kind TEXT DEFAULT 'heard', notes TEXT DEFAULT '', tags TEXT DEFAULT '', project_id TEXT,
+      added_by TEXT, added_by_name TEXT DEFAULT '', created_at TIMESTAMP DEFAULT NOW(), updated_at TIMESTAMP DEFAULT NOW()
+    );
+    ALTER TABLE comps ADD COLUMN IF NOT EXISTS county_property_id TEXT DEFAULT '';
+    CREATE INDEX IF NOT EXISTS comps_project_idx ON comps (project_id);
     ALTER TABLE users     ADD COLUMN IF NOT EXISTS email      TEXT;
     ALTER TABLE users     ADD COLUMN IF NOT EXISTS name       TEXT DEFAULT '';
     ALTER TABLE users     ADD COLUMN IF NOT EXISTS role       TEXT DEFAULT 'agent';
@@ -326,7 +337,7 @@ function getCurrentWeekId() {
 
 // ── Middleware ─────────────────────────────────────────────────
 app.use(cors());
-app.use((req, res, next) => req.path === "/api/tools/file" ? express.json({ limit: "3mb" })(req, res, next) : express.json()(req, res, next));   // the Tools download endpoint carries a whole result
+app.use((req, res, next) => (req.path === "/api/tools/file" || req.path === "/api/comps/import") ? express.json({ limit: "3mb" })(req, res, next) : express.json()(req, res, next));   // the Tools download endpoint carries a whole result
 app.use(express.static(path.join(__dirname, "public")));
 
 // ── Auth middleware ────────────────────────────────────────────
@@ -342,7 +353,7 @@ async function requireAuth(req, res, next) {
   try { decoded = jwt.verify(auth.slice(7), JWT_SECRET); }
   catch(e) { return res.status(401).json({ error: "Invalid or expired token" }); }
   try {
-    const r = await pool.query("SELECT id, username, email, name, role, active, theme FROM users WHERE id=$1", [decoded.id]);
+    const r = await pool.query("SELECT id, username, email, name, role, active, theme, comps_access FROM users WHERE id=$1", [decoded.id]);
     const u = r.rows[0];
     if (!u || u.active === false) return res.status(401).json({ error: "Account not found or deactivated" });
     req.user = u;
@@ -438,7 +449,7 @@ const sha256 = (s) => crypto.createHash("sha256").update(s).digest("hex");
 // Colour schemes. Anything no longer offered (e.g. an old saved choice) falls back to Standard when read back.
 const THEMES = ["standard", "bright", "dark", "christmas"];
 const themeFor = (u) => THEMES.includes(u.theme) ? u.theme : "standard";
-const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, name: u.name || "", role: u.role, active: u.active !== false, theme: themeFor(u) });
+const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, name: u.name || "", role: u.role, active: u.active !== false, theme: themeFor(u), compsAccess: u.role === "owner" || u.comps_access === true });
 const NO_PASSWORD = "!";   // not a valid bcrypt hash, so nobody can ever sign in with it (pending invites)
 
 // ── Auth routes (public) ───────────────────────────────────────
@@ -530,13 +541,313 @@ app.put("/api/me/theme", requireAuth, async (req, res) => {
   } catch (e) { console.error(e); res.status(500).json({ error: "Could not save" }); }
 });
 
+// ── Comps (market comparables) ─────────────────────────────────
+// Everyone who signs in can ADD a comp. Only people the Owner has designated (users.comps_access) can see the list,
+// search it and see the averages; the Owner always can. Whoever adds a comp is recorded, and the project it came
+// from (if any) so the same closed deal is not turned into a comp twice.
+const COMP_KINDS = ["lease", "sale", "intel"];
+const COMP_PROPERTY_TYPES = ["Retail", "Office", "Industrial", "Land", "Multifamily", "Medical", "Hospitality", "Other"];
+const COMP_LEASE_TYPES = ["NNN", "Absolute NNN", "Modified gross", "Full service / gross", "Ground lease", "Other"];
+const COMP_SOURCE_KINDS = ["ours", "verified", "heard"];
+const hasCompsAccess = (u) => u.role === "owner" || u.comps_access === true;
+const requireCompsAccess = (req, res, next) =>
+  hasCompsAccess(req.user) ? next() : res.status(403).json({ error: "You can add comps, but searching them is limited to designated people" });
+
+const compNum = (v, max = 1e12) => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(String(v).replace(/[$,%\s]/g, ""));
+  return Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n * 10000) / 10000 : NaN;
+};
+const compText = (v, n) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
+const compPick = (v, list) => { const t = compText(v, 40); return list.find(x => x.toLowerCase() === t.toLowerCase()) || (t ? "Other" : ""); };
+
+// Turns what the form sends into a clean row, or {error}.
+function cleanComp(b) {
+  const kind = compText(b.kind, 10).toLowerCase();
+  if (!COMP_KINDS.includes(kind)) return { error: "Choose Lease, Sale or Market intel" };
+  const c = { kind };
+  const text = { market: 60, submarket: 80, property_name: 160, address: 200, tenant: 120, buyer: 120, seller: 120, escalations: 200, concessions: 300, county_property_id: 80, source: 200, notes: 3000, tags: 200 };
+  for (const k of Object.keys(text)) c[k] = compText(b[k], text[k]);
+  c.property_type = kind === "intel" ? compPick(b.property_type, COMP_PROPERTY_TYPES) : (compPick(b.property_type, COMP_PROPERTY_TYPES) || "Other");
+  if (kind !== "sale") c.county_property_id = "";
+  c.lease_type = kind === "lease" ? compPick(b.lease_type, COMP_LEASE_TYPES) : "";
+  const sk = compText(b.source_kind, 12).toLowerCase();
+  c.source_kind = COMP_SOURCE_KINDS.includes(sk) ? sk : "heard";
+  const nums = { sf: 1e9, acres: 1e6, rent_psf: 1e5, nnn_psf: 1e5, price: 1e12, price_psf: 1e7, cap_rate: 100, term_months: 1200, ti_psf: 1e5 };
+  for (const k of Object.keys(nums)) {
+    const n = compNum(b[k], nums[k]);
+    if (Number.isNaN(n)) return { error: "Check the numbers: " + k.replace(/_/g, " ") + " isn't valid" };
+    c[k] = n;
+  }
+  if (kind === "sale" && c.price_psf === null && c.price && c.sf) c.price_psf = Math.round(c.price / c.sf * 100) / 100;
+  c.comp_date = null;
+  if (b.comp_date) {
+    const d = String(b.comp_date).slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d))) return { error: "Enter the date as month/day/year" };
+    c.comp_date = d;
+  }
+  if (!c.market) return { error: "Choose the market (Laredo, Mission or another)" };
+  if (kind === "lease" && c.rent_psf === null) return { error: "A lease comp needs the rent per SF" };
+  if (kind === "sale" && c.price === null && c.price_psf === null) return { error: "A sale comp needs a price or a price per SF" };
+  if (kind === "intel" && !c.property_name && !c.notes) return { error: "Give the note a title or some text" };
+  if (!c.address && !c.property_name && kind !== "intel") return { error: "Give the property name or address" };
+  return { comp: c };
+}
+
+const COMP_COLS = ["kind", "market", "submarket", "property_name", "address", "property_type", "lease_type", "tenant", "buyer", "seller",
+  "sf", "acres", "rent_psf", "nnn_psf", "ti_psf", "price", "price_psf", "cap_rate", "term_months", "escalations", "concessions",
+  "comp_date", "county_property_id", "source", "source_kind", "notes", "tags"];
+const compOut = (r) => ({
+  id: r.id, kind: r.kind, market: r.market, submarket: r.submarket, property_name: r.property_name, address: r.address,
+  property_type: r.property_type, lease_type: r.lease_type, tenant: r.tenant, buyer: r.buyer, seller: r.seller,
+  sf: r.sf === null ? null : Number(r.sf), acres: r.acres === null ? null : Number(r.acres),
+  rent_psf: r.rent_psf === null ? null : Number(r.rent_psf), nnn_psf: r.nnn_psf === null ? null : Number(r.nnn_psf), ti_psf: r.ti_psf === null ? null : Number(r.ti_psf),
+  price: r.price === null ? null : Number(r.price), price_psf: r.price_psf === null ? null : Number(r.price_psf),
+  cap_rate: r.cap_rate === null ? null : Number(r.cap_rate), term_months: r.term_months === null ? null : Number(r.term_months),
+  escalations: r.escalations, concessions: r.concessions, county_property_id: r.county_property_id || "",
+  comp_date: r.comp_date ? (r.comp_date instanceof Date ? r.comp_date.toISOString().slice(0, 10) : String(r.comp_date).slice(0, 10)) : "",
+  source: r.source, source_kind: r.source_kind, notes: r.notes, tags: r.tags,
+  project_id: r.project_id || "", added_by: r.added_by, added_by_name: r.added_by_name,
+  created_at: r.created_at
+});
+
+// Add a comp: any signed-in person.
+app.post("/api/comps", requireAuth, async (req, res) => {
+  const v = cleanComp(req.body || {});
+  if (v.error) return res.status(400).json({ error: v.error });
+  const c = v.comp;
+  try {
+    let projectId = null;
+    const pid = compText(req.body.project_id, 60);
+    if (pid) {
+      const p = (await pool.query("SELECT * FROM projects WHERE id=$1", [pid])).rows[0];
+      if (!p || !(await canReadProjectDb(req.user, p))) return res.status(404).json({ error: "Project not found" });
+      const dup = await pool.query("SELECT 1 FROM comps WHERE project_id=$1 AND kind=$2 LIMIT 1", [pid, c.kind]);
+      if (dup.rows.length) return res.status(409).json({ error: "This project has already been added as a comp" });
+      projectId = pid;
+    }
+    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+    const who = req.user.name || req.user.username;
+    const vals = COMP_COLS.map(k => c[k] === "" ? "" : c[k]);
+    await pool.query(
+      `INSERT INTO comps (id, ${COMP_COLS.join(",")}, project_id, added_by, added_by_name)
+       VALUES ($1, ${COMP_COLS.map((_, i) => "$" + (i + 2)).join(",")}, $${COMP_COLS.length + 2}, $${COMP_COLS.length + 3}, $${COMP_COLS.length + 4})`,
+      [id, ...vals, projectId, req.user.id, who]);
+    const n = (await pool.query("SELECT COUNT(*)::int AS n FROM comps WHERE added_by=$1", [req.user.id])).rows[0].n;
+    // A designated person gets the saved row back; everyone else only an acknowledgement (they can't read the list).
+    if (hasCompsAccess(req.user)) {
+      const row = (await pool.query("SELECT * FROM comps WHERE id=$1", [id])).rows[0];
+      return res.json({ ok: true, id, mine: n, comp: compOut(row) });
+    }
+    res.json({ ok: true, id, mine: n });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Could not save the comp" }); }
+});
+
+// How many comps this person has added (everyone can see their own count).
+app.get("/api/comps/mine", requireAuth, async (req, res) => {
+  try {
+    const n = (await pool.query("SELECT COUNT(*)::int AS n FROM comps WHERE added_by=$1", [req.user.id])).rows[0].n;
+    res.json({ count: n });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
+});
+
+// Projects already turned into comps (so the project page can say so). Only ids, no deal numbers, so anyone may ask.
+app.get("/api/comps/from-projects", requireAuth, async (req, res) => {
+  try {
+    const r = await pool.query("SELECT project_id, kind FROM comps WHERE project_id IS NOT NULL");
+    res.json({ items: r.rows.map(x => ({ project_id: x.project_id, kind: x.kind })) });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
+});
+
+// The list: designated people only.
+app.get("/api/comps", requireAuth, requireCompsAccess, async (req, res) => {
+  try {
+    const r = await pool.query("SELECT * FROM comps ORDER BY comp_date DESC NULLS LAST, created_at DESC");
+    res.json({ comps: r.rows.map(compOut) });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
+});
+
+// Edit / delete: the Owner any comp; a designated person only the ones they added.
+async function compForChange(req, res) {
+  const r = await pool.query("SELECT * FROM comps WHERE id=$1", [req.params.id]);
+  const row = r.rows[0];
+  if (!row || !hasCompsAccess(req.user)) { res.status(404).json({ error: "Comp not found" }); return null; }
+  if (req.user.role !== "owner" && row.added_by !== req.user.id) { res.status(403).json({ error: "Only the person who added a comp, or the owner, can change it" }); return null; }
+  return row;
+}
+app.put("/api/comps/:id", requireAuth, async (req, res) => {
+  const v = cleanComp(req.body || {});
+  if (v.error) return res.status(400).json({ error: v.error });
+  try {
+    const row = await compForChange(req, res); if (!row) return;
+    const c = v.comp;
+    await pool.query(`UPDATE comps SET ${COMP_COLS.map((k, i) => k + "=$" + (i + 2)).join(",")}, updated_at=NOW() WHERE id=$1`,
+      [req.params.id, ...COMP_COLS.map(k => c[k])]);
+    const out = (await pool.query("SELECT * FROM comps WHERE id=$1", [req.params.id])).rows[0];
+    res.json({ ok: true, comp: compOut(out) });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Could not save the comp" }); }
+});
+app.delete("/api/comps/:id", requireAuth, async (req, res) => {
+  try {
+    const row = await compForChange(req, res); if (!row) return;
+    await pool.query("DELETE FROM comps WHERE id=$1", [req.params.id]);
+    res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Could not delete the comp" }); }
+});
+
+// ── Importing comps from the Excel template ────────────────────
+// The template (public/comps-template.xlsx) has one sheet each for lease comps, sale comps and market intel. People
+// upload it, see how many rows are ready and which need fixing, then confirm. Anyone can import (it is the same as adding);
+// only designated people are told about duplicates.
+const colIndex = (ref) => { const m = /^([A-Z]+)/.exec(ref || ""); if (!m) return -1; let n = 0; for (const ch of m[1]) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+async function xlsxToGrid(buf) {
+  const zip = await require("jszip").loadAsync(buf);
+  const read = async (name) => { const f = zip.file(name); return f ? await f.async("string") : ""; };
+  const wb = await read("xl/workbook.xml");
+  if (!wb) throw new Error("Not a workbook");
+  const rels = await read("xl/_rels/workbook.xml.rels");
+  const relTarget = {}; (rels.match(/<Relationship\b[^>]*>/g) || []).forEach(t => { relTarget[attrOf(t, "Id")] = attrOf(t, "Target"); });
+  const shared = (await read("xl/sharedStrings.xml")).match(/<si\b[\s\S]*?<\/si>/g) || [];
+  const strings = shared.map(si => xmlText((si.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || []).join("")));
+  const styles = await read("xl/styles.xml");
+  const custom = {}; (styles.match(/<numFmt\b[^>]*>/g) || []).forEach(t => { custom[attrOf(t, "numFmtId")] = attrOf(t, "formatCode"); });
+  const xfs = ((styles.match(/<cellXfs\b[\s\S]*?<\/cellXfs>/) || [""])[0].match(/<xf\b[^>]*>/g) || []).map(t => +attrOf(t, "numFmtId") || 0);
+  const isDateStyle = (si) => {
+    const id = xfs[si]; if (id == null) return false;
+    if (BUILTIN_DATE_FMTS.has(id)) return true;
+    const code = custom[id]; if (!code) return false;
+    return /[dmyhs]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, ""));
+  };
+  const sheets = []; let cells = 0;
+  for (const sh of (wb.match(/<sheet\b[^>]*>/g) || []).slice(0, 12)) {
+    const name = xmlText(attrOf(sh, "name")), target = relTarget[attrOf(sh, "r:id")];
+    if (!target) continue;
+    const xml = await read("xl/" + target.replace(/^\/?(xl\/)?/, ""));
+    const rows = [];
+    for (const row of (xml.match(/<row\b[\s\S]*?<\/row>/g) || [])) {
+      const rowNo = +attrOf(/^<row\b[^>]*>/.exec(row)[0], "r") || rows.length + 1;
+      const vals = []; let next = 0;
+      for (const c of (row.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || [])) {
+        if (++cells > 200000) throw Object.assign(new Error("That spreadsheet is too large to import"), { status: 413 });
+        const head = /^<c\b[^>]*>/.exec(c)[0], t = attrOf(head, "t"), st = +attrOf(head, "s") || 0;
+        let ci = colIndex(attrOf(head, "r")); if (ci < 0) ci = next; next = ci + 1;
+        const v = (/<v>([\s\S]*?)<\/v>/.exec(c) || [])[1];
+        let text = "";
+        if (t === "s") text = strings[+v] || "";
+        else if (t === "inlineStr") text = xmlText((c.match(/<is\b[\s\S]*?<\/is>/) || [""])[0]);
+        else if (t === "b") text = v === "1" ? "TRUE" : "FALSE";
+        else if (v != null && v !== "") text = t === "str" || t === "e" ? xmlText(v) : (isDateStyle(st) && isFinite(+v) ? excelSerialToText(+v).slice(0, 10) : xmlText(v));
+        vals[ci] = text.replace(/\s+/g, " ").trim();
+      }
+      for (let i = 0; i < vals.length; i++) if (vals[i] === undefined) vals[i] = "";
+      rows.push({ no: rowNo, vals });
+    }
+    sheets.push({ name, rows });
+  }
+  return sheets;
+}
+
+// Column headings the importer recognises (letters and digits only, lower case) -> comp field.
+const COMP_HEADERS = {
+  market: ["market"], submarket: ["area", "submarket", "areasubmarket"], property_name: ["propertyname", "property", "title", "name"],
+  address: ["address"], property_type: ["propertytype", "type"], lease_type: ["leasetype"], tenant: ["tenant"], buyer: ["buyer"], seller: ["seller"],
+  county_property_id: ["countypropertyid", "countyid", "propertyid", "parcelid", "parcel", "accountnumber", "account"],
+  sf: ["sizesf", "sf", "size", "squarefeet", "sqft"], acres: ["acres"],
+  rent_psf: ["rentsfperyear", "rentpersfperyear", "rentpersf", "rentsf", "rentpsf", "rent"], nnn_psf: ["nnncamsfperyear", "nnncampersfperyear", "nnnsf", "nnnpsf", "nnn", "cam"],
+  ti_psf: ["tisf", "tiallowancesf", "tiallowancepersf", "tipsf", "ti"], term_months: ["termmonths", "term"], escalations: ["escalations"], concessions: ["concessions"],
+  comp_date: ["leasedate", "saledate", "dateofthenews", "date"], price: ["saleprice", "price"], price_psf: ["pricesf", "pricepersf", "pricepsf"],
+  cap_rate: ["caprate", "caprate%"], source: ["source"], source_kind: ["howsure", "sourcekind", "confidence"],
+  notes: ["notes", "whatishappening"], tags: ["tags"]
+};
+const HEADER_FIELD = {}; for (const [f, names] of Object.entries(COMP_HEADERS)) names.forEach(n => { HEADER_FIELD[n] = HEADER_FIELD[n] || f; });
+const headKey = (s) => String(s || "").toLowerCase().replace(/\(.*?\)/g, "").replace(/[^a-z0-9%]/g, "").replace(/%$/, "");
+const sheetKind = (name) => /lease/i.test(name) ? "lease" : /sale/i.test(name) ? "sale" : /intel|news|market\s*info/i.test(name) ? "intel" : "";
+function importDate(s) {
+  s = String(s || "").trim(); if (!s) return "";
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s); if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(s);
+  if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  return s;   // cleanComp will refuse it with a clear message
+}
+// Turns an uploaded workbook into clean comps plus a list of rows that need fixing.
+async function parseCompsWorkbook(buf) {
+  let sheets; try { sheets = await xlsxToGrid(buf); } catch (e) { if (e.status) throw e; throw Object.assign(new Error("Could not open that file. Use the comps Excel template, saved as .xlsx."), { status: 422 }); }
+  const comps = [], problems = []; let usedSheets = 0;
+  for (const sh of sheets) {
+    const kind = sheetKind(sh.name); if (!kind) continue;
+    const hi = sh.rows.findIndex(r => r.vals.filter(v => HEADER_FIELD[headKey(v)]).length >= 3);
+    if (hi < 0) continue;
+    usedSheets++;
+    const map = []; sh.rows[hi].vals.forEach((v, i) => { const f = HEADER_FIELD[headKey(v)]; if (f && !map.some(x => x && x.f === f)) map[i] = { f }; });
+    for (const row of sh.rows.slice(hi + 1)) {
+      if (!row.vals.some(v => v)) continue;
+      if (row.vals.some(v => /^example\b/i.test(v))) continue;      // the template's sample row
+      const raw = { kind };
+      map.forEach((m, i) => { if (m) raw[m.f] = row.vals[i] || ""; });
+      raw.comp_date = importDate(raw.comp_date);
+      const sk = String(raw.source_kind || "").trim().split(/[\s(]/)[0].toLowerCase(); raw.source_kind = sk;
+      let cap = compNum(raw.cap_rate); if (cap && cap > 0 && cap < 1) raw.cap_rate = Math.round(cap * 10000) / 100;
+      const v = cleanComp(raw);
+      if (v.error) problems.push({ sheet: sh.name, row: row.no, error: v.error, what: compText(raw.property_name || raw.address || raw.market, 60) });
+      else comps.push({ ...v.comp, _sheet: sh.name, _row: row.no });
+    }
+  }
+  if (!usedSheets) throw Object.assign(new Error("I couldn't find the comp sheets. Use the comps Excel template (sheets named Lease comps, Sale comps and Market intel)."), { status: 422 });
+  return { comps, problems };
+}
+const uploadCompsFile = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } }).single("file");
+const MAX_IMPORT_ROWS = 1000;
+
+app.post("/api/comps/import/check", requireAuth, (req, res) => uploadCompsFile(req, res, async (err) => {
+  if (err) return res.status(400).json({ error: err.code === "LIMIT_FILE_SIZE" ? "That file is too large (max 8 MB)" : err.message });
+  if (!req.file) return res.status(400).json({ error: "No file received" });
+  try {
+    const { comps, problems } = await parseCompsWorkbook(req.file.buffer);
+    if (comps.length > MAX_IMPORT_ROWS) return res.status(413).json({ error: `That file has more than ${MAX_IMPORT_ROWS} rows. Split it and import in parts.` });
+    const byKind = { lease: 0, sale: 0, intel: 0 }; comps.forEach(c => byKind[c.kind]++);
+    res.json({ ok: true, ready: comps.length, byKind, problems: problems.slice(0, 50), problemCount: problems.length,
+      comps: comps.map(c => { const { _sheet, _row, ...rest } = c; return rest; }) });
+  } catch (e) { if (!e.status) console.error(e); res.status(e.status || 500).json({ error: e.status ? e.message : "Could not read that file" }); }
+}));
+
+app.post("/api/comps/import", requireAuth, async (req, res) => {
+  const list = Array.isArray(req.body && req.body.comps) ? req.body.comps : null;
+  if (!list || !list.length) return res.status(400).json({ error: "Nothing to import" });
+  if (list.length > MAX_IMPORT_ROWS) return res.status(413).json({ error: `Import up to ${MAX_IMPORT_ROWS} rows at a time` });
+  const client = await pool.connect();
+  try {
+    const who = req.user.name || req.user.username;
+    let added = 0, skipped = 0, bad = 0;
+    await client.query("BEGIN");
+    for (const raw of list) {
+      const v = cleanComp(raw); if (v.error) { bad++; continue; }
+      const c = v.comp;
+      const dup = await client.query(
+        `SELECT 1 FROM comps WHERE kind=$1 AND lower(address)=lower($2) AND lower(property_name)=lower($3) AND comp_date IS NOT DISTINCT FROM $4::date
+           AND rent_psf IS NOT DISTINCT FROM $5::numeric AND price IS NOT DISTINCT FROM $6::numeric LIMIT 1`,
+        [c.kind, c.address, c.property_name, c.comp_date, c.rent_psf, c.price]);
+      if (dup.rows.length) { skipped++; continue; }
+      const id = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+      await client.query(
+        `INSERT INTO comps (id, ${COMP_COLS.join(",")}, added_by, added_by_name) VALUES ($1, ${COMP_COLS.map((_, i) => "$" + (i + 2)).join(",")}, $${COMP_COLS.length + 2}, $${COMP_COLS.length + 3})`,
+        [id, ...COMP_COLS.map(k => c[k]), req.user.id, who]);
+      added++;
+    }
+    await client.query("COMMIT");
+    const out = { ok: true, added };
+    if (hasCompsAccess(req.user)) { out.skipped = skipped; out.invalid = bad; }
+    res.json(out);
+  } catch (e) { await client.query("ROLLBACK").catch(() => {}); console.error(e); res.status(500).json({ error: "Could not import. Nothing was saved." }); }
+  finally { client.release(); }
+});
+
 // ── Team management ────────────────────────────────────────────
 // Owner and Supervisors can see the team list (needed to pick an agent to review);
 // only the Owner can invite, change roles, or deactivate.
 app.get("/api/users", requireAuth, requireRole("owner", "supervisor"), async (req, res) => {
   try {
     const r = await pool.query(`
-      SELECT u.id, u.username, u.email, u.name, u.role, u.active,
+      SELECT u.id, u.username, u.email, u.name, u.role, u.active, u.comps_access,
              (u.invite_hash IS NOT NULL AND u.invite_expires > NOW()) AS has_link,
              (u.password = $1) AS pending,
              (SELECT COUNT(*) FROM projects p WHERE p.owner_id = u.id)::int AS project_count
@@ -545,7 +856,8 @@ app.get("/api/users", requireAuth, requireRole("owner", "supervisor"), async (re
       [NO_PASSWORD]);
     res.json({ users: r.rows.map(u => ({
       id: u.id, username: u.username, email: u.email, name: u.name || "", role: u.role,
-      active: u.active !== false, pending: u.pending, projectCount: u.project_count
+      active: u.active !== false, pending: u.pending, projectCount: u.project_count,
+      compsAccess: u.role === "owner" || u.comps_access === true
     })) });
   } catch(e) { console.error(e); res.status(500).json({ error: "Server error" }); }
 });
@@ -595,7 +907,7 @@ app.patch("/api/users/:id", requireAuth, requireRole("owner"), async (req, res) 
     const r = await client.query("SELECT * FROM users WHERE id=$1", [req.params.id]);
     if (!r.rows.length) return res.status(404).json({ error: "User not found" });
     const target = r.rows[0];
-    const { name, role, active, email } = req.body;
+    const { name, role, active, email, compsAccess } = req.body;
     const isOwnerAccount = target.role === "owner";
     if (role !== undefined) {
       if (!ASSIGNABLE_ROLES.includes(role)) return res.status(400).json({ error: ROLE_ERROR });
@@ -605,6 +917,7 @@ app.patch("/api/users/:id", requireAuth, requireRole("owner"), async (req, res) 
         if (held.rows[0].n > 0) return res.status(400).json({ error: "This person still holds projects. Hand them off first; a Lease Admin, Attorney or Paralegal can't own projects." });
       }
     }
+    if (compsAccess !== undefined && typeof compsAccess !== "boolean") return res.status(400).json({ error: "compsAccess must be true or false" });
     if (active === false && isOwnerAccount) return res.status(400).json({ error: "The owner can't be deactivated" });
     let newName = null, newEmail = null;
     if (name !== undefined) {
@@ -621,6 +934,7 @@ app.patch("/api/users/:id", requireAuth, requireRole("owner"), async (req, res) 
     await client.query(
       "UPDATE users SET name=COALESCE($1,name), role=COALESCE($2,role), active=COALESCE($3,active) WHERE id=$4",
       [newName, role === undefined ? null : role, active === undefined ? null : !!active, req.params.id]);
+    if (compsAccess !== undefined && !isOwnerAccount) await client.query("UPDATE users SET comps_access=$1 WHERE id=$2", [compsAccess, req.params.id]);
     if (newEmail !== null) {
       // The sign-in name follows the email when it was the email (invited people); a custom username is left alone.
       const followsEmail = String(target.username).toLowerCase() === String(target.email || "").toLowerCase();
