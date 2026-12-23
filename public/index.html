@@ -267,6 +267,7 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
     <a id="mobileTeamLink" onclick="showTeam();toggleMobileMenu();" style="display:none;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);background:#6a1b9a;"><i class="ti ti-users" style="font-size:18px;color:var(--gold);"></i> Team</a>
     <a onclick="showThisWeek();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-calendar-week" style="font-size:18px;color:var(--gold);"></i> This Week</a>
     <a onclick="showContacts();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-address-book" style="font-size:18px;color:var(--gold);"></i> Contacts</a>
+    <a onclick="showComps();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-chart-dots" style="font-size:18px;color:var(--gold);"></i> Comps</a>
     <a onclick="showTools();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-tools" style="font-size:18px;color:var(--gold);"></i> Tools</a>
     <a onclick="openSettings();toggleMobileMenu();" style="display:flex;align-items:center;gap:12px;padding:14px 20px;color:#fff;text-decoration:none;font-size:13px;font-weight:600;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.06);"><i class="ti ti-settings" style="font-size:18px;color:var(--gold);"></i> Settings</a>
   </nav>
@@ -374,6 +375,7 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
       <button id="btnTeam" class="btn-team" style="display:none;"><i class="ti ti-users"></i> Team</button>
       <button id="btnThisWeek" class="btn-blue"><i class="ti ti-calendar-week"></i> This week</button>
       <button id="btnContacts" class="btn-blue"><i class="ti ti-address-book"></i> Contacts</button>
+      <button id="btnComps" class="btn-blue"><i class="ti ti-chart-dots"></i> Comps</button>
       <button id="btnTools" class="btn-blue"><i class="ti ti-tools"></i> Tools</button>
       <button id="btnSettings" class="btn-blue" title="Settings" aria-label="Settings" style="padding:8px 12px;"><i class="ti ti-settings"></i></button>
       <span id="userChip" style="display:none;color:#fff;font-size:11px;opacity:.85;align-self:center;white-space:nowrap;"></span>
@@ -675,6 +677,21 @@ body.reviewing #detailTaskBody button { visibility:hidden; }
     <button id="btnTeamBack" class="btn-ghost"><i class="ti ti-arrow-left"></i> Back to projects</button>
   </div>
   <div id="teamBody"></div>
+</div>
+
+<!-- COMPS VIEW -->
+<div id="compsView" class="view" style="display:none;">
+  <div style="background:var(--navy);color:#fff;padding:14px 20px;border-radius:4px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+    <h3 style="color:#fff;font-weight:500;font-size:16px;"><i class="ti ti-chart-dots"></i> Comps</h3>
+    <div style="display:flex;gap:8px;">
+      <button id="btnCompAdd" class="btn-blue"><i class="ti ti-plus"></i> Add a comp</button>
+      <button id="btnCompImport" class="btn-blue" title="Upload the comps Excel template"><i class="ti ti-file-spreadsheet"></i> Import from Excel</button>
+      <button id="btnCompTemplate" class="btn-ghost" title="Blank Excel sheet for entering comps"><i class="ti ti-download"></i> Excel template</button>
+      <input type="file" id="compImportFile" accept=".xlsx" style="display:none;">
+      <button id="btnCompsBack" class="btn-ghost"><i class="ti ti-arrow-left"></i> Back to projects</button>
+    </div>
+  </div>
+  <div id="compsBody"></div>
 </div>
 
 <!-- TOOLS VIEW -->
@@ -1572,6 +1589,7 @@ function openProjectDetail(projectId){
     p.status  && (canChangeStatusInline()
       ? `<select id="detailStatusSel" onchange="detailChangeStatus(this.value)" title="Change status" style="font-size:11px;font-weight:600;color:#fff;background:rgba(255,255,255,.15);padding:3px 8px;border:none;border-radius:999px;font-family:inherit;width:auto;cursor:pointer;">${statusOptionsFor(p).map(s=>`<option value="${escapeHtml(s)}" style="color:#111;" ${s===p.status?"selected":""}>${escapeHtml(s)}</option>`).join("")}</select>`
       : `<span style="font-size:11px;font-weight:600;color:#fff;background:rgba(255,255,255,.15);padding:3px 10px;border-radius:999px;">${escapeHtml(p.status)}</span>`),
+    compEligible(p) && `<button type="button" id="detailAddComp" onclick="compFromProject('${p.id}')" title="Turn this closed deal into a comp" style="font-size:11px;font-weight:700;color:#fff;background:rgba(255,255,255,.15);padding:3px 10px;border:1px solid rgba(255,255,255,.35);border-radius:999px;font-family:inherit;width:auto;cursor:pointer;text-transform:none;letter-spacing:0;"><i class="ti ti-chart-dots"></i> Add to comps</button>`,
     p.prospect&& `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-user"></i> ${p.prospect}</span>`,
     p.sf      && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-ruler"></i> ${p.sf} SF</span>`,
     p.price_per_sf && `<span style="font-size:11px;color:#cfd6dd;">$${p.price_per_sf}/SF</span>`,
@@ -2889,7 +2907,7 @@ async function renderTeam(){
 
   html += '<div style="'+card+'overflow-x:auto;"><p style="'+h+'">People</p>'
     + '<table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr style="text-align:left;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em;">'
-    + '<th style="padding:6px 8px;">Name</th><th style="padding:6px 8px;">Email</th><th style="padding:6px 8px;">Role</th><th style="padding:6px 8px;">Status</th><th style="padding:6px 8px;text-align:right;">Projects</th>'
+    + '<th style="padding:6px 8px;">Name</th><th style="padding:6px 8px;">Email</th><th style="padding:6px 8px;">Role</th><th style="padding:6px 8px;">Status</th><th style="padding:6px 8px;" title="Who can search and average the comp list. Everyone can add comps.">Comp search</th><th style="padding:6px 8px;text-align:right;">Projects</th>'
     + (isOwner ? '<th style="padding:6px 8px;"></th>' : '') + '</tr></thead><tbody>';
   teamUsers.forEach(u=>{
     const status = !u.active ? '<span style="color:#a32d2d;">Deactivated</span>' : u.pending ? '<span style="color:#b26a00;">Invite pending</span>' : '<span style="color:#2e7d32;">Active</span>';
@@ -2917,6 +2935,7 @@ async function renderTeam(){
     html += '<tr style="border-top:1px solid var(--border);"><td style="padding:10px 8px;">'+nameCell+'</td>'
       + '<td style="padding:10px 8px;color:var(--text2);">'+emailCell+'</td>'
       + '<td style="padding:10px 8px;">'+roleCell+'</td><td style="padding:10px 8px;">'+status+'</td>'
+      + '<td style="padding:10px 8px;">'+(u.role==="owner" ? '<span style="color:var(--muted);">Always</span>' : isOwner ? '<label style="display:flex;gap:6px;align-items:center;cursor:pointer;"><input type="checkbox" class="teamComps" data-id="'+escapeHtml(u.id)+'" style="width:auto;margin:0;"'+(u.compsAccess?" checked":"")+'> Can search</label>' : (u.compsAccess?'Yes':'<span style="color:var(--muted);">No</span>'))+'</td>'
       + '<td style="padding:10px 8px;text-align:right;">'+u.projectCount+'</td>'
       + (isOwner ? '<td style="padding:10px 8px;text-align:right;white-space:nowrap;">'+actions+'</td>' : '') + '</tr>';
   });
@@ -2972,6 +2991,17 @@ function wireTeam(){
     } catch(e){ msg.textContent = e.message; msg.style.display="block"; }
     finally { send.disabled = false; }
   };
+  root.querySelectorAll(".teamComps").forEach(cb=>{
+    cb.onchange = async()=>{
+      cb.disabled = true;
+      try {
+        const r = await apiFetch("/api/users/"+cb.dataset.id,"PATCH",{compsAccess:cb.checked});
+        if(r.error){ cb.checked = !cb.checked; toast(r.error,"#a32d2d"); }
+        else toast(cb.checked ? "Can now search comps" : "Comp search turned off","#2e7d32");
+      } catch(e){ cb.checked = !cb.checked; toast(e.message||"Could not save","#a32d2d"); }
+      finally { cb.disabled = false; }
+    };
+  });
   root.querySelectorAll(".teamEdit").forEach(b=>{
     b.onclick = ()=>{ teamEditingId = b.dataset.id; renderTeam(); };
   });
@@ -4272,12 +4302,12 @@ let editingContactId = null;
 let pickerCallback   = null;
 
 // ── View management ───────────────────────────────────────────
-const ALL_VIEWS = ["projectBoardView","projectDetailView","thisWeekView","activeView","dashboardView","contactsView","toolsView","projectsView","teamView"];
+const ALL_VIEWS = ["projectBoardView","projectDetailView","thisWeekView","activeView","dashboardView","contactsView","compsView","toolsView","projectsView","teamView"];
 
 // Which menu button belongs to which page. The current page's button turns gold.
 const NAV_OF_VIEW = { dashboardView:"btnDashboard", projectBoardView:"btnProjects", projectDetailView:"btnProjects", projectsView:"btnProjects",
-  thisWeekView:"btnThisWeek", contactsView:"btnContacts", toolsView:"btnTools", teamView:"btnTeam" };
-const MOBILE_NAV_FN = { showDashboard:"btnDashboard", showProjectBoard:"btnProjects", showTeam:"btnTeam", showThisWeek:"btnThisWeek", showContacts:"btnContacts", showTools:"btnTools" };
+  thisWeekView:"btnThisWeek", contactsView:"btnContacts", compsView:"btnComps", toolsView:"btnTools", teamView:"btnTeam" };
+const MOBILE_NAV_FN = { showDashboard:"btnDashboard", showProjectBoard:"btnProjects", showTeam:"btnTeam", showThisWeek:"btnThisWeek", showContacts:"btnContacts", showComps:"btnComps", showTools:"btnTools" };
 function syncNav(){
   const view = Object.keys(NAV_OF_VIEW).find(id=>{ const el=document.getElementById(id); return el && el.style.display!=="none" && el.style.display!==""; });
   const cur = view ? NAV_OF_VIEW[view] : "";
@@ -4303,6 +4333,325 @@ function showThisWeek(){
   document.getElementById("thisWeekView").style.display = "block";
   document.getElementById("activeView").style.display   = "block";
   render();
+}
+
+// ── Comps ─────────────────────────────────────────────────────
+// Everybody can add a comp. Only people the Owner designated (state.me.compsAccess) get the list, search and averages.
+const COMP_TYPES = ["Retail","Office","Industrial","Land","Multifamily","Medical","Hospitality","Other"];
+const COMP_LEASE = ["NNN","Absolute NNN","Modified gross","Full service / gross","Ground lease","Other"];
+const COMP_SRC = { ours:"Ours", verified:"Verified", heard:"Heard" };
+const COMP_KIND_LABEL = { lease:"Lease", sale:"Sale", intel:"Market intel" };
+let comps = [], compsMine = 0, compsErr = "", compFormOpen = false, compEditId = null, compDraft = null, compSaving = false;
+let compFilter = { q:"", kind:"", market:"", submarket:"", ptype:"", ltype:"", src:"", since:"" };
+const canSearchComps = () => !!(state.me && state.me.compsAccess);
+const compNum = v => (v===null||v===undefined||v==="") ? null : Number(v);
+const compMoney = (n, d=2) => n==null ? "" : "$" + Number(n).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const compInt = n => n==null ? "" : Number(n).toLocaleString("en-US",{maximumFractionDigits:2});
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function compDateNice(iso){ const m=/^(\d{4})-(\d\d)-(\d\d)/.exec(iso||""); return m ? MON[+m[2]-1]+" "+(+m[3])+", "+m[1] : ""; }
+function compToday(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+const compAvg = a => a.length ? a.reduce((x,y)=>x+y,0)/a.length : null;
+function compMedian(a){ if(!a.length) return null; const s=[...a].sort((x,y)=>x-y), m=s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; }
+
+function blankComp(kind){ return { kind:kind||"lease", market:"", submarket:"", property_name:"", address:"", property_type:"Retail", lease_type:"NNN", tenant:"", buyer:"", seller:"", county_property_id:"",
+  sf:"", acres:"", rent_psf:"", rentUnit:"year", nnn_psf:"", ti_psf:"", price:"", price_psf:"", cap_rate:"", term_months:"", escalations:"", concessions:"",
+  comp_date:"", source:"", source_kind:"heard", notes:"", tags:"", project_id:"" }; }
+
+async function showComps(prefill){
+  hideAllViews();
+  document.getElementById("compsView").style.display = "block";
+  compEditId = null; compsErr = ""; compImport = null;
+  compDraft = prefill || blankComp();
+  compFormOpen = !!prefill || !canSearchComps();
+  renderComps();
+  await loadComps();
+}
+async function loadComps(){
+  try {
+    if(canSearchComps()){
+      const r = await apiFetch("/api/comps");
+      if(r.error){ compsErr = r.error; comps = []; } else { comps = r.comps||[]; compsErr = ""; }
+    } else {
+      const r = await apiFetch("/api/comps/mine"); compsMine = r.count||0;
+    }
+  } catch(e){ compsErr = e.message||"Could not load"; }
+  renderComps();
+}
+
+// ----- the add / edit form -----
+function compSet(k,v){ compDraft[k]=v; if(k==="price"||k==="sf"){ /* price per SF is worked out when left blank */ } }
+function compSetKind(k){ compDraft.kind=k; renderComps(); }
+function compFld(label, key, o={}){
+  const v = compDraft[key]==null ? "" : compDraft[key];
+  const common = 'style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:13px;background:var(--card);color:var(--text);"';
+  let inner;
+  if(o.select) inner = '<select '+common+' onchange="compSet(\''+key+'\',this.value)">'+o.select.map(x=>{ const val=Array.isArray(x)?x[0]:x, lab=Array.isArray(x)?x[1]:x; return '<option value="'+escapeHtml(val)+'"'+(val===v?" selected":"")+'>'+escapeHtml(lab)+'</option>'; }).join("")+'</select>';
+  else if(o.area) inner = '<textarea rows="3" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;resize:vertical;overflow:auto;field-sizing:fixed;" oninput="compSet(\''+key+'\',this.value)">'+escapeHtml(v)+'</textarea>';
+  else inner = '<input '+common+' type="'+(o.type||"text")+'" value="'+escapeHtml(v)+'"'+(o.list?' list="'+o.list+'"':'')+(o.ph?' placeholder="'+escapeHtml(o.ph)+'"':'')+(o.inputmode?' inputmode="'+o.inputmode+'"':'')+' oninput="compSet(\''+key+'\',this.value)">';
+  return '<label style="display:block;'+(o.wide?'grid-column:1/-1;':'')+'"><span style="display:block;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:4px;">'+escapeHtml(label)+(o.req?' *':'')+'</span>'+inner+'</label>';
+}
+function compFormHtml(){
+  const d = compDraft, k = d.kind;
+  const kinds = ["lease","sale","intel"].map(x=>'<button type="button" class="compKind" onclick="compSetKind(\''+x+'\')" style="text-transform:none;letter-spacing:0;padding:7px 16px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid '+(k===x?'var(--gold)':'var(--border)')+';background:'+(k===x?'var(--gold)':'var(--card)')+';color:'+(k===x?'#fff':'var(--text)')+';">'+COMP_KIND_LABEL[x]+'</button>').join(" ");
+  const markets = ["Laredo","Mission"].concat([...new Set(comps.map(c=>c.market).filter(Boolean))]).filter((v,i,a)=>a.indexOf(v)===i);
+  const subs = [...new Set(comps.filter(c=>!d.market||c.market===d.market).map(c=>c.submarket).filter(Boolean))].sort();
+  let g = '<datalist id="dlMarkets">'+markets.map(m=>'<option value="'+escapeHtml(m)+'">').join("")+'</datalist><datalist id="dlSubs">'+subs.map(m=>'<option value="'+escapeHtml(m)+'">').join("")+'</datalist>';
+  g += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;">';
+  g += compFld("Market","market",{list:"dlMarkets",req:true,ph:"Laredo, Mission…"}) + compFld("Area / submarket","submarket",{list:"dlSubs",ph:"e.g. McPherson corridor"});
+  g += compFld(k==="intel"?"Title":"Property name","property_name",{req:k==="intel"}) + compFld("Address","address",{wide:k==="intel"});
+  g += compFld("Property type","property_type",{select:COMP_TYPES});
+  if(k==="lease"){
+    g += compFld("Lease type","lease_type",{select:COMP_LEASE}) + compFld("Tenant","tenant") + compFld("Size (SF)","sf",{inputmode:"decimal"});
+    g += '<div><span style="display:block;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:4px;">Rent per SF *</span><div style="display:flex;gap:6px;"><input inputmode="decimal" value="'+escapeHtml(d.rent_psf)+'" oninput="compSet(\'rent_psf\',this.value)" style="flex:1;min-width:0;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;font-family:inherit;background:var(--card);color:var(--text);"><select onchange="compSet(\'rentUnit\',this.value)" style="width:auto;"><option value="year"'+(d.rentUnit==="year"?" selected":"")+'>per year</option><option value="month"'+(d.rentUnit==="month"?" selected":"")+'>per month</option></select></div></div>';
+    g += compFld("NNN / CAM per SF per year","nnn_psf",{inputmode:"decimal"}) + compFld("TI allowance per SF","ti_psf",{inputmode:"decimal"}) + compFld("Term (months)","term_months",{inputmode:"numeric"});
+    g += compFld("Escalations","escalations",{ph:"e.g. 3% a year"}) + compFld("Concessions","concessions",{ph:"free rent, TI…"});
+  } else if(k==="sale"){
+    g += compFld("Buyer","buyer") + compFld("Seller","seller") + compFld("County property ID","county_property_id",{ph:"appraisal district account / parcel no."}) + compFld("Size (SF)","sf",{inputmode:"decimal"}) + compFld("Acres","acres",{inputmode:"decimal"});
+    g += compFld("Sale price ($)","price",{inputmode:"decimal",req:true}) + compFld("Price per SF ($, blank = worked out)","price_psf",{inputmode:"decimal"}) + compFld("Cap rate (%)","cap_rate",{inputmode:"decimal"});
+  }
+  g += compFld(k==="intel"?"Date of the news":(k==="sale"?"Sale date":"Lease date"),"comp_date",{type:"date"});
+  g += compFld("Source","source",{ph:"broker, tenant, county record, link…"}) + compFld("How sure are we","source_kind",{select:[["heard","Heard (not confirmed)"],["verified","Verified"],["ours","Ours (our own deal)"]]});
+  g += compFld(k==="intel"?"What is happening":"Notes","notes",{area:true,wide:true}) + compFld("Tags (comma separated)","tags",{wide:true,ph:"new tenant, institutional buyer, development…"});
+  g += '</div>';
+  const title = compEditId ? "Edit comp" : "Add a comp";
+  return '<div style="background:var(--card);border-radius:8px;padding:20px;margin-bottom:16px;"><p style="font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--purple-text);margin:0 0 12px;">'+title+'</p>'
+    + (d.project_id?'<p style="font-size:12px;color:var(--text2);margin:0 0 10px;">Pre-filled from the project. Check each number before saving.</p>':'')
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">'+kinds+'</div>'+g
+    + '<p id="compMsg" style="display:none;font-size:12px;color:#a32d2d;margin:12px 0 0;"></p>'
+    + '<div style="display:flex;gap:8px;margin-top:14px;"><button type="button" id="compSave" class="btn-gold" onclick="compSave()">'+(compEditId?"Save changes":"Save comp")+'</button>'
+    + (canSearchComps()||compEditId ? '<button type="button" class="btn-ghost" style="color:var(--ink);border-color:var(--border);" onclick="compCancel()">Cancel</button>' : '')
+    + '</div></div>';
+}
+function compCancel(){ compFormOpen=false; compEditId=null; compDraft=blankComp(); renderComps(); }
+async function compSave(){
+  if(compSaving) return;
+  const d = Object.assign({}, compDraft);
+  const mult = d.rentUnit==="month" ? 12 : 1;
+  const times = v => { if(v===""||v==null) return ""; const n=Number(String(v).replace(/[$,\s]/g,"")); return Number.isFinite(n) ? Math.round(n*mult*10000)/10000 : v; };
+  if(d.kind==="lease"){ d.rent_psf = times(d.rent_psf); d.nnn_psf = times(d.nnn_psf); }
+  const msg = document.getElementById("compMsg"); msg.style.display="none";
+  compSaving = true; const btn = document.getElementById("compSave"); btn.disabled = true;
+  try {
+    const r = compEditId ? await apiFetch("/api/comps/"+compEditId,"PUT",d) : await apiFetch("/api/comps","POST",d);
+    if(r.error){ msg.textContent = r.error; msg.style.display="block"; return; }
+    toast(compEditId ? "Comp updated" : "Comp saved","#2e7d32");
+    const keep = { kind:d.kind, market:d.market, source_kind:d.source_kind };
+    compEditId = null;
+    if(canSearchComps()){ compFormOpen=false; compDraft=blankComp(); await loadComps(); }
+    else { compsMine = r.mine||compsMine+1; compDraft = Object.assign(blankComp(), keep); compFormOpen = true; renderComps(); }
+  } catch(e){ msg.textContent = e.message||"Could not save"; msg.style.display="block"; }
+  finally { compSaving = false; const b=document.getElementById("compSave"); if(b) b.disabled=false; }
+}
+function compEdit(id){ const c=comps.find(x=>x.id===id); if(!c) return; compEditId=id; compDraft=Object.assign(blankComp(c.kind), c, { rentUnit:"year" }); ["sf","acres","rent_psf","nnn_psf","ti_psf","price","price_psf","cap_rate","term_months"].forEach(k=>{ compDraft[k]= c[k]==null ? "" : String(c[k]); }); compFormOpen=true; renderComps(); window.scrollTo(0,0); }
+async function compDelete(id){
+  const c=comps.find(x=>x.id===id); if(!c) return;
+  if(!confirm("Delete this comp"+(c.property_name||c.address?" ("+(c.property_name||c.address)+")":"")+"?")) return;
+  const r = await apiFetch("/api/comps/"+id,"DELETE"); if(r.error){ toast(r.error,"#a32d2d"); return; }
+  toast("Comp deleted","#2e7d32"); loadComps();
+}
+
+// ----- the list, filters, averages (designated people) -----
+const compSinceDate = s => { if(!s) return ""; const d=new Date(); d.setMonth(d.getMonth()-Number(s)); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
+function compFiltered(){
+  const f = compFilter, q = f.q.trim().toLowerCase(), since = compSinceDate(f.since);
+  return comps.filter(c=>{
+    if(f.kind && c.kind!==f.kind) return false;
+    if(f.market && c.market!==f.market) return false;
+    if(f.submarket && c.submarket!==f.submarket) return false;
+    if(f.ptype && c.property_type!==f.ptype) return false;
+    if(f.ltype && c.lease_type!==f.ltype) return false;
+    if(f.src && c.source_kind!==f.src) return false;
+    if(since && (!c.comp_date || c.comp_date<since)) return false;
+    if(q){ const hay=[c.market,c.submarket,c.property_name,c.address,c.property_type,c.lease_type,c.tenant,c.buyer,c.seller,c.source,c.notes,c.tags,c.escalations,c.concessions,c.county_property_id,c.added_by_name,COMP_KIND_LABEL[c.kind]].join(" ").toLowerCase(); if(!q.split(/\s+/).every(w=>hay.includes(w))) return false; }
+    return true;
+  });
+}
+function compSetFilter(k,v){ compFilter[k] = compFilter[k]===v ? "" : v; if(k==="market") compFilter.submarket=""; renderComps(); }
+function compClear(){ compFilter={ q:"", kind:"", market:"", submarket:"", ptype:"", ltype:"", src:"", since:"" }; renderComps(); }
+function compChip(field, value, label){
+  if(!value) return "";
+  const on = compFilter[field]===value;
+  return '<span class="compChip" title="Click to filter by this" onclick="event.stopPropagation();compSetFilter(\''+field+'\',this.dataset.v)" data-v="'+escapeHtml(value)+'" style="display:inline-block;cursor:pointer;margin:1px 3px 1px 0;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid '+(on?'var(--gold)':'var(--border)')+';background:'+(on?'var(--gold)':'var(--card2)')+';color:'+(on?'#fff':'var(--text)')+';">'+escapeHtml(label||value)+'</span>';
+}
+function compStats(list){
+  const lease = list.filter(c=>c.kind==="lease"), sale = list.filter(c=>c.kind==="sale");
+  const rent = lease.map(c=>c.rent_psf).filter(v=>v!=null), nnn = lease.map(c=>c.nnn_psf).filter(v=>v!=null);
+  const ppsf = sale.map(c=>c.price_psf).filter(v=>v!=null), cap = sale.map(c=>c.cap_rate).filter(v=>v!=null);
+  return { n:list.length, lease:lease.length, sale:sale.length, intel:list.length-lease.length-sale.length, rent, nnn, ppsf, cap };
+}
+function compTile(label, vals, fmt, sub){
+  const a = compAvg(vals);
+  return '<div style="background:var(--card);border-radius:8px;padding:14px 16px;min-width:150px;flex:1;"><div style="font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);">'+label+'</div>'
+    + '<div style="font-size:22px;font-weight:700;color:var(--ink);margin-top:4px;">'+(a==null?"—":fmt(a))+'</div>'
+    + '<div style="font-size:11px;color:var(--text2);margin-top:2px;">'+(vals.length?vals.length+" comp"+(vals.length===1?"":"s")+" · median "+fmt(compMedian(vals))+" · "+fmt(Math.min(...vals))+" to "+fmt(Math.max(...vals)):(sub||"no comps"))+'</div></div>';
+}
+function compAreaTable(list){
+  const by = {};
+  list.forEach(c=>{ if(c.kind==="intel") return; const m=c.market||"(no market)", s=c.submarket||"(no area)"; ((by[m]=by[m]||{})[s]=by[m][s]||[]).push(c); });
+  const markets = Object.keys(by).sort();
+  if(!markets.length) return "";
+  const th = 'style="padding:6px 8px;text-align:right;"', thl = 'style="padding:6px 8px;text-align:left;"';
+  let h = '<div style="background:var(--card);border-radius:8px;padding:16px 20px;margin-bottom:16px;overflow-x:auto;"><p style="font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--purple-text);margin:0 0 10px;">Averages by area <span style="font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted);">(follows the filters above; click a row to filter to it)</span></p>'
+    + '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.05em;"><th '+thl+'>Area</th><th '+th+'>Lease comps</th><th '+th+'>Avg rent /SF/yr</th><th '+th+'>Avg NNN /SF</th><th '+th+'>Sale comps</th><th '+th+'>Avg sale /SF</th><th '+th+'>Avg cap rate</th></tr></thead><tbody>';
+  const row = (label, list2, bold, m, s)=>{
+    const st = compStats(list2), a = x=>compAvg(x);
+    const click = m ? ' onclick="compAreaClick(this.dataset.m,this.dataset.s)" data-m="'+escapeHtml(m)+'" data-s="'+escapeHtml(s||"")+'" style="cursor:pointer;border-top:1px solid var(--border);'+(bold?'font-weight:700;background:var(--card2);':'')+'"' : ' style="border-top:1px solid var(--border);"';
+    return '<tr class="compAreaRow"'+click+'><td style="padding:7px 8px;'+(bold?'':'padding-left:24px;')+'">'+escapeHtml(label)+'</td>'
+      + '<td '+th+'>'+st.lease+'</td><td '+th+'>'+(a(st.rent)==null?"—":compMoney(a(st.rent)))+'</td><td '+th+'>'+(a(st.nnn)==null?"—":compMoney(a(st.nnn)))+'</td>'
+      + '<td '+th+'>'+st.sale+'</td><td '+th+'>'+(a(st.ppsf)==null?"—":compMoney(a(st.ppsf)))+'</td><td '+th+'>'+(a(st.cap)==null?"—":a(st.cap).toFixed(2)+"%")+'</td></tr>';
+  };
+  markets.forEach(m=>{
+    const all = Object.values(by[m]).flat();
+    h += row(m+" — all areas", all, true, m, "");
+    Object.keys(by[m]).sort().forEach(s=>{ h += row(s, by[m][s], false, m, s==="(no area)"?"":s); });
+  });
+  return h + '</tbody></table></div>';
+}
+function compAreaClick(m,s){ compFilter.market = m==="(no market)" ? "" : m; compFilter.submarket = s; renderComps(); }
+
+function compRowHtml(c){
+  const me = state.me||{}, canChange = me.role==="owner" || c.added_by===me.id;
+  const place = '<div style="font-weight:600;">'+escapeHtml(c.property_name||c.address||"(no name)")+'</div>'+(c.property_name&&c.address?'<div style="font-size:11px;color:var(--text2);">'+escapeHtml(c.address)+'</div>':'');
+  let nums = "";
+  if(c.kind==="lease") nums = (c.rent_psf!=null?'<b>'+compMoney(c.rent_psf)+'</b> /SF/yr':'')+(c.nnn_psf!=null?'<div style="font-size:11px;color:var(--text2);">NNN '+compMoney(c.nnn_psf)+'</div>':'')+(c.term_months!=null?'<div style="font-size:11px;color:var(--text2);">'+compInt(c.term_months)+' mo'+(c.escalations?' · '+escapeHtml(c.escalations):'')+'</div>':'');
+  else if(c.kind==="sale") nums = (c.price!=null?'<b>'+compMoney(c.price,0)+'</b>':'')+(c.price_psf!=null?'<div style="font-size:11px;color:var(--text2);">'+compMoney(c.price_psf)+' /SF</div>':'')+(c.cap_rate!=null?'<div style="font-size:11px;color:var(--text2);">'+Number(c.cap_rate).toFixed(2)+'% cap</div>':'');
+  const size = c.sf!=null ? compInt(c.sf)+" SF" : (c.acres!=null ? compInt(c.acres)+" ac" : "");
+  const parties = c.kind==="lease" ? c.tenant : c.kind==="sale" ? [c.buyer&&"Buyer: "+c.buyer, c.seller&&"Seller: "+c.seller].filter(Boolean).join(" · ") : "";
+  const notes = c.notes ? '<div style="font-size:11px;color:var(--text2);margin-top:3px;white-space:pre-wrap;max-width:420px;">'+escapeHtml(c.notes.length>260?c.notes.slice(0,260)+"…":c.notes)+'</div>' : "";
+  const tags = (c.tags||"").split(",").map(t=>t.trim()).filter(Boolean).map(t=>'<span style="font-size:10px;color:var(--muted);">#'+escapeHtml(t)+'</span>').join(" ");
+  const td = 'style="padding:9px 8px;vertical-align:top;"';
+  return '<tr class="compRow" data-id="'+escapeHtml(c.id)+'" style="border-top:1px solid var(--border);">'
+    + '<td '+td+' nowrap>'+escapeHtml(compDateNice(c.comp_date)||"—")+'</td>'
+    + '<td '+td+'>'+compChip("kind",c.kind,COMP_KIND_LABEL[c.kind])+'<div>'+compChip("ptype",c.property_type)+compChip("ltype",c.lease_type)+'</div></td>'
+    + '<td '+td+'>'+place+(parties?'<div style="font-size:11px;color:var(--text2);">'+escapeHtml(parties)+'</div>':'')+(c.county_property_id?'<div style="font-size:11px;color:var(--text2);">County ID: '+escapeHtml(c.county_property_id)+'</div>':'')+notes+(tags?'<div>'+tags+'</div>':'')+'</td>'
+    + '<td '+td+'>'+compChip("market",c.market)+(c.submarket?'<div>'+compChip("submarket",c.submarket)+'</div>':'')+'</td>'
+    + '<td '+td+'>'+(size?escapeHtml(size):"")+'</td><td '+td+'>'+nums+'</td>'
+    + '<td '+td+'>'+compChip("src",c.source_kind,COMP_SRC[c.source_kind]||c.source_kind)+(c.source?'<div style="font-size:11px;color:var(--text2);max-width:160px;">'+escapeHtml(c.source)+'</div>':'')+'<div style="font-size:10px;color:var(--muted);">added by '+escapeHtml(c.added_by_name||"")+'</div></td>'
+    + '<td '+td+' nowrap>'+(canChange?'<button class="btn-ghost compEdit" style="color:var(--ink);border-color:var(--border);padding:3px 8px;" onclick="compEdit(\''+escapeHtml(c.id)+'\')" title="Edit">Edit</button> <button class="btn-ghost compDel" style="color:#a32d2d;border-color:var(--border);padding:3px 8px;" onclick="compDelete(\''+escapeHtml(c.id)+'\')" title="Delete">Delete</button>':'')+'</td></tr>';
+}
+
+function renderComps(){
+  const el = document.getElementById("compsBody"); if(!el) return;
+  const search = canSearchComps();
+  const addBtn = document.getElementById("btnCompAdd");
+  addBtn.style.display = (search && !compFormOpen) ? "" : "none";
+  let h = compImportHtml();
+  if(compFormOpen && compDraft) h += compFormHtml();
+  if(!search){
+    h += '<div style="background:var(--card);border-radius:8px;padding:16px 20px;font-size:13px;color:var(--text2);line-height:1.6;">'
+      + '<b style="color:var(--ink);">Thank you for adding comps.</b> '+(compsMine?'You have added <b id="compMineCount">'+compsMine+'</b> so far. ':'')
+      + 'Everyone can add comps: lease rates, sales, and market news such as new developments or who is coming into the market. Searching and averaging the comp list is limited to designated people. Ask the owner if you need that access.</div>';
+    el.innerHTML = h; return;
+  }
+  if(compsErr){ el.innerHTML = h + '<p class="empty-msg">'+escapeHtml(compsErr)+'</p>'; return; }
+  const list = compFiltered(), st = compStats(list);
+  const opt = (arr, cur, all)=>'<option value="">'+all+'</option>'+arr.map(x=>'<option value="'+escapeHtml(x)+'"'+(x===cur?" selected":"")+'>'+escapeHtml(x)+'</option>').join("");
+  const markets = [...new Set(comps.map(c=>c.market).filter(Boolean))].sort();
+  const subs = [...new Set(comps.filter(c=>!compFilter.market||c.market===compFilter.market).map(c=>c.submarket).filter(Boolean))].sort();
+  const ptypes = [...new Set(comps.map(c=>c.property_type).filter(Boolean))].sort();
+  const ltypes = [...new Set(comps.map(c=>c.lease_type).filter(Boolean))].sort();
+  const sel = 'style="width:auto;padding:7px 10px;border:1px solid var(--border);border-radius:6px;font-size:12px;"';
+  const active = Object.entries(compFilter).some(([k,v])=>v);
+  h += '<div style="background:var(--card);border-radius:8px;padding:14px 16px;margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">'
+    + '<input id="compQ" type="search" value="'+escapeHtml(compFilter.q)+'" placeholder="Search address, tenant, buyer, notes, tags…" oninput="compFilter.q=this.value;compRefreshList()" style="flex:1;min-width:220px;padding:8px 12px;border:1px solid var(--border);border-radius:6px;font-size:13px;">'
+    + '<select id="compFkind" '+sel+' onchange="compFilter.kind=this.value;renderComps()"><option value="">All types</option>'+["lease","sale","intel"].map(k=>'<option value="'+k+'"'+(compFilter.kind===k?" selected":"")+'>'+COMP_KIND_LABEL[k]+'</option>').join("")+'</select>'
+    + '<select id="compFmarket" '+sel+' onchange="compFilter.market=this.value;compFilter.submarket=\'\';renderComps()">'+opt(markets,compFilter.market,"All markets")+'</select>'
+    + '<select id="compFsub" '+sel+' onchange="compFilter.submarket=this.value;renderComps()">'+opt(subs,compFilter.submarket,"All areas")+'</select>'
+    + '<select id="compFptype" '+sel+' onchange="compFilter.ptype=this.value;renderComps()">'+opt(ptypes,compFilter.ptype,"All property types")+'</select>'
+    + '<select id="compFltype" '+sel+' onchange="compFilter.ltype=this.value;renderComps()">'+opt(ltypes,compFilter.ltype,"All lease types")+'</select>'
+    + '<select id="compFsrc" '+sel+' onchange="compFilter.src=this.value;renderComps()"><option value="">Any source</option>'+Object.keys(COMP_SRC).map(k=>'<option value="'+k+'"'+(compFilter.src===k?" selected":"")+'>'+COMP_SRC[k]+'</option>').join("")+'</select>'
+    + '<select id="compFsince" '+sel+' onchange="compFilter.since=this.value;renderComps()">'+[["","All dates"],["12","Last 12 months"],["24","Last 24 months"],["60","Last 5 years"]].map(a=>'<option value="'+a[0]+'"'+(compFilter.since===a[0]?" selected":"")+'>'+a[1]+'</option>').join("")+'</select>'
+    + (active?'<button type="button" class="btn-ghost" style="color:var(--ink);border-color:var(--border);" onclick="compClear()">Clear filters</button>':'')
+    + '</div>';
+  h += '<div id="compTiles" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;">'
+    + '<div style="background:var(--card);border-radius:8px;padding:14px 16px;min-width:150px;flex:1;"><div style="font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);">Comps shown</div><div style="font-size:22px;font-weight:700;color:var(--ink);margin-top:4px;">'+st.n+'</div><div style="font-size:11px;color:var(--text2);margin-top:2px;">'+st.lease+' lease · '+st.sale+' sale · '+st.intel+' intel</div></div>'
+    + compTile("Avg rent /SF/yr", st.rent, compMoney) + compTile("Avg NNN /SF", st.nnn, compMoney) + compTile("Avg sale /SF", st.ppsf, compMoney) + compTile("Avg cap rate", st.cap, v=>v.toFixed(2)+"%")
+    + '</div>';
+  h += '<div id="compAreas">'+compAreaTable(list)+'</div>';
+  h += '<div id="compListHolder">'+compListHtml(list)+'</div>';
+  el.innerHTML = h;
+}
+function compListHtml(list){
+  if(!comps.length) return '<p class="empty-msg">No comps yet. Add the first one with the button above, or from a closed project.</p>';
+  if(!list.length) return '<p class="empty-msg">No comps match these filters.</p>';
+  const th = 'style="padding:6px 8px;text-align:left;"';
+  return '<div style="background:var(--card);border-radius:8px;padding:8px 12px;overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.05em;">'
+    + '<th '+th+'>Date</th><th '+th+'>Type</th><th '+th+'>Property</th><th '+th+'>Area</th><th '+th+'>Size</th><th '+th+'>Rent / price</th><th '+th+'>Source</th><th></th></tr></thead><tbody>'
+    + list.map(compRowHtml).join("") + '</tbody></table></div>';
+}
+// Typing in the search box only refreshes the numbers and the list, so the box keeps focus.
+function compRefreshList(){
+  const list = compFiltered(), st = compStats(list);
+  const box = document.getElementById("compListHolder"); if(!box){ renderComps(); return; }
+  box.innerHTML = compListHtml(list);
+  document.getElementById("compAreas").innerHTML = compAreaTable(list);
+  const tiles = document.getElementById("compTiles");
+  const holder = document.createElement("div");
+  holder.innerHTML = '<div id="compTiles" style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;">'
+    + '<div style="background:var(--card);border-radius:8px;padding:14px 16px;min-width:150px;flex:1;"><div style="font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);">Comps shown</div><div style="font-size:22px;font-weight:700;color:var(--ink);margin-top:4px;">'+st.n+'</div><div style="font-size:11px;color:var(--text2);margin-top:2px;">'+st.lease+' lease · '+st.sale+' sale · '+st.intel+' intel</div></div>'
+    + compTile("Avg rent /SF/yr", st.rent, compMoney) + compTile("Avg NNN /SF", st.nnn, compMoney) + compTile("Avg sale /SF", st.ppsf, compMoney) + compTile("Avg cap rate", st.cap, v=>v.toFixed(2)+"%") + '</div>';
+  tiles.replaceWith(holder.firstChild);
+}
+
+
+// ----- importing from the Excel template (everyone) -----
+let compImport = null;   // { busy, error, result, saving }
+async function compImportCheck(file){
+  compImport = { busy:true, name:file.name }; renderComps();
+  try {
+    const fd = new FormData(); fd.append("file", file);
+    const res = await fetch(API+"/api/comps/import/check",{ method:"POST", headers:{ Authorization:"Bearer "+getToken() }, body:fd });
+    const r = await res.json().catch(()=>({error:"Could not read the answer"}));
+    compImport = r.error ? { error:r.error, name:file.name } : { result:r, name:file.name };
+  } catch(e){ compImport = { error:e.message||"Upload failed", name:file.name }; }
+  renderComps();
+}
+async function compImportGo(){
+  if(!compImport || !compImport.result || compImport.saving) return;
+  compImport.saving = true; renderComps();
+  try {
+    const r = await apiFetch("/api/comps/import","POST",{ comps: compImport.result.comps });
+    if(r.error){ compImport = { error:r.error, name:compImport.name }; renderComps(); return; }
+    const extra = (r.skipped?(", "+r.skipped+" already in the list and skipped"):"");
+    compImport = null; compFormOpen = false;
+    toast("Imported "+r.added+" comp"+(r.added===1?"":"s")+extra,"#2e7d32");
+    if(canSearchComps()) await loadComps(); else { compsMine = (compsMine||0)+r.added; await loadComps(); }
+  } catch(e){ compImport = { error:e.message||"Import failed", name:compImport&&compImport.name }; renderComps(); }
+}
+function compImportCancel(){ compImport = null; renderComps(); }
+function compImportHtml(){
+  if(!compImport) return "";
+  const box = 'background:var(--card);border-radius:8px;padding:16px 20px;margin-bottom:16px;border-left:4px solid var(--gold);';
+  const nm = compImport.name ? '<b>'+escapeHtml(compImport.name)+'</b> — ' : '';
+  if(compImport.busy) return '<div id="compImportBox" style="'+box+'font-size:13px;">Reading '+nm.replace(" — ","")+'…</div>';
+  if(compImport.error) return '<div id="compImportBox" style="'+box+'border-left-color:#a32d2d;font-size:13px;">'+nm+escapeHtml(compImport.error)+' <button type="button" class="btn-ghost" style="color:var(--ink);border-color:var(--border);margin-left:8px;" onclick="compImportCancel()">Close</button></div>';
+  const r = compImport.result, k = r.byKind||{};
+  let h = '<div id="compImportBox" style="'+box+'"><p style="font-size:13px;margin:0 0 8px;">'+nm+'<b>'+r.ready+'</b> comp'+(r.ready===1?"":"s")+' ready to import'+(r.ready?' ('+k.lease+' lease, '+k.sale+' sale, '+k.intel+' market intel)':'')+'.'
+    + (r.problemCount?' <b style="color:#a32d2d;">'+r.problemCount+' row'+(r.problemCount===1?"":"s")+' need fixing</b> and will be left out.':'')+'</p>';
+  if(r.problemCount){
+    h += '<div style="max-height:180px;overflow-y:auto;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:6px 10px;margin-bottom:10px;">'
+      + r.problems.map(x=>'<div style="padding:2px 0;"><b>'+escapeHtml(x.sheet)+', row '+x.row+'</b>'+(x.what?' ('+escapeHtml(x.what)+')':'')+': '+escapeHtml(x.error)+'</div>').join("")
+      + (r.problemCount>r.problems.length?'<div style="color:var(--muted);padding-top:4px;">…and '+(r.problemCount-r.problems.length)+' more</div>':'')+'</div>'
+      + '<p style="font-size:12px;color:var(--text2);margin:0 0 10px;">Fix those rows in the spreadsheet and upload it again. Rows already imported are skipped, so nothing is doubled.</p>';
+  }
+  h += '<div style="display:flex;gap:8px;">'+(r.ready?'<button type="button" id="compImportGo" class="btn-gold" onclick="compImportGo()"'+(compImport.saving?' disabled':'')+'>'+(compImport.saving?'Importing…':'Import '+r.ready+' comp'+(r.ready===1?"":"s"))+'</button>':'')
+    + '<button type="button" class="btn-ghost" style="color:var(--ink);border-color:var(--border);" onclick="compImportCancel()">'+(r.ready?'Cancel':'Close')+'</button></div></div>';
+  return h;
+}
+
+// ----- turning a closed project into a comp -----
+const compEligible = p => p && ((["Sale","Purchase"].includes(p.type) && p.status==="Closed") || (isLeaseType(p.type) && ["Lease executed","Delivered"].includes(p.status)));
+function compTermMonths(t){ const s=String(t||"").toLowerCase(); let m=/(\d+(?:\.\d+)?)\s*(?:-)?\s*(year|yr|month|mo)/.exec(s); if(!m) return /^\d+$/.test(s.trim())?s.trim():""; return String(Math.round(Number(m[1])*(m[2].startsWith("y")?12:1))); }
+function compFromProject(id){
+  const p = (state.projects||[]).find(x=>x.id===id); if(!p) return;
+  const di = dealInfoOf(p), lease = isLeaseType(p.type);
+  const num = v => { const n=String(v||"").replace(/[$,\s]/g,""); return /^\d+(\.\d+)?$/.test(n)?n:""; };
+  const d = blankComp(lease?"lease":"sale");
+  Object.assign(d, { project_id:id, source_kind:"ours", source:"Killam deal: "+(p.name||p.address||""), property_name:p.name||"", address:p.address||di.property||"",
+    market: /mission|mcallen|edinburg|pharr/i.test((p.address||"")+" "+(di.property||"")) ? "Mission" : "Laredo", sf:num(p.sf), comp_date:compToday() });
+  if(lease){ Object.assign(d, { tenant:di.tenant||p.prospect||"", rent_psf:num(p.price_per_sf), nnn_psf:num(p.nnn), ti_psf:num(p.ti), term_months:compTermMonths(p.lease_term), escalations:p.rent_escalations||"" }); }
+  else { Object.assign(d, { buyer:di.buyer||"", seller:di.seller||"", price:num(p.transaction_value), price_psf:num(p.price_per_sf) }); }
+  showComps(d);
 }
 
 // ── Tools ─────────────────────────────────────────────────────
@@ -4840,6 +5189,12 @@ document.getElementById("cfSave").onclick = async () => {
 
 document.getElementById("btnContacts").onclick   = showContacts;
 document.getElementById("btnTools").onclick      = ()=>showTools();
+document.getElementById("btnComps").onclick      = ()=>showComps();
+document.getElementById("btnCompsBack").onclick  = ()=>showProjectBoard();
+document.getElementById("btnCompImport").onclick = ()=>{ const f=document.getElementById("compImportFile"); f.value=""; f.click(); };
+document.getElementById("btnCompTemplate").onclick = ()=>{ const a=document.createElement("a"); a.href="comps-template.xlsx"; a.download="Killam comps template.xlsx"; document.body.appendChild(a); a.click(); a.remove(); };
+document.getElementById("compImportFile").onchange = e=>{ if(e.target.files[0]) compImportCheck(e.target.files[0]); };
+document.getElementById("btnCompAdd").onclick    = ()=>{ compEditId=null; compDraft=blankComp(); compFormOpen=true; renderComps(); };
 document.getElementById("btnToolsBack").onclick  = toolBack;
 document.getElementById("btnContactsBack").onclick = hideContacts;
 
