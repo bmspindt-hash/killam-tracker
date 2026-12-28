@@ -150,6 +150,7 @@ async function deleteProjectFiles(projectId) {
 }
 
 // ── DB init ────────────────────────────────────────────────────
+const POST_CLOSING_DONE = "Post-closing work completed";   // a sale or purchase's last status, after Closed
 const SHARED_STATUSES = ["Escrow", "Lease executed"];   // statuses at which a project is shared with the Lease Admin
 async function initDB() {
   await pool.query(`
@@ -229,6 +230,9 @@ async function initDB() {
       added_by TEXT, added_by_name TEXT DEFAULT '', created_at TIMESTAMP DEFAULT NOW(), updated_at TIMESTAMP DEFAULT NOW()
     );
     ALTER TABLE comps ADD COLUMN IF NOT EXISTS county_property_id TEXT DEFAULT '';
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS comp_tag BOOLEAN DEFAULT FALSE;
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS comp_tag_by TEXT DEFAULT '';
+    ALTER TABLE projects ADD COLUMN IF NOT EXISTS comp_tag_at TIMESTAMP;
     CREATE INDEX IF NOT EXISTS comps_project_idx ON comps (project_id);
     ALTER TABLE users     ADD COLUMN IF NOT EXISTS email      TEXT;
     ALTER TABLE users     ADD COLUMN IF NOT EXISTS name       TEXT DEFAULT '';
@@ -319,6 +323,18 @@ async function initDB() {
     await pool.query("UPDATE archive  SET owner_id=$1 WHERE owner_id IS NULL", [oid]);
   }
 
+  // One time: a sale or purchase used to leave the board the moment it was Closed. Now it stays until "Post-closing work completed".
+  // Sales already Closed with nothing left on their post-closing list are moved to the new status so old deals do not all reappear.
+  try {
+    const done = await pool.query("SELECT 1 FROM meta WHERE key='postClosingStatusMigrated'");
+    if (!done.rows.length) {
+      const old = (await pool.query("SELECT id, critical_dates FROM projects WHERE type IN ('Sale','Purchase') AND status='Closed'")).rows;
+      let moved = 0;
+      for (const p of old) if (!hasOpenPostClosing(p)) { await pool.query("UPDATE projects SET status=$1 WHERE id=$2", [POST_CLOSING_DONE, p.id]); moved++; }
+      await pool.query("INSERT INTO meta (key,value) VALUES ('postClosingStatusMigrated', $1) ON CONFLICT (key) DO NOTHING", [new Date().toISOString()]);
+      console.log(`Post-closing status: moved ${moved} already-closed sale(s) to "${POST_CLOSING_DONE}", kept ${old.length - moved} that still have post-closing items open`);
+    }
+  } catch (e) { console.error("Post-closing status migration failed (will retry next start):", e.message); }
   const weekRow = await pool.query("SELECT value FROM meta WHERE key = 'weekId'");
   if (weekRow.rows.length === 0) {
     await pool.query("INSERT INTO meta (key, value) VALUES ('weekId', $1)", [getCurrentWeekId()]);
@@ -611,6 +627,48 @@ const compOut = (r) => ({
   created_at: r.created_at
 });
 
+
+// ── Tagging a finished deal to become a comp ──────────────────
+// A checkbox on a closed sale/purchase or an executed lease/renewal. Tagged deals wait in a "Tagged to become comps" list for
+// the people who can search comps; creating the comp (or untagging) clears the tag.
+const compEligibleServer = (p) => (["Sale", "Purchase"].includes(p.type) && ["Closed", POST_CLOSING_DONE].includes(p.status))
+  || (["Lease", "Renewal"].includes(p.type) && ["Lease executed", "Delivered"].includes(p.status));
+app.patch("/api/projects/:id/comp-tag", requireAuth, async (req, res) => {
+  const tagged = req.body && req.body.tagged;
+  if (typeof tagged !== "boolean") return res.status(400).json({ error: "tagged must be true or false" });
+  try {
+    const p = (await pool.query("SELECT * FROM projects WHERE id=$1", [req.params.id])).rows[0];
+    const canRead = !!p && (await canReadProjectDb(req.user, p));
+    const canEdit = canRead && canEditProject(req.user, p);
+    if (!p || !(canEdit || (!tagged && hasCompsAccess(req.user)))) {
+      if (p && canRead) return res.status(403).json({ error: "You don't have permission to change this project" });
+      return res.status(404).json({ error: "Project not found" });   // someone else's project: they can't even tell it exists
+    }
+    if (tagged && !compEligibleServer(p)) return res.status(400).json({ error: "Only a closed sale or purchase, or an executed lease or renewal, can be tagged as a comp" });
+    if (tagged) {
+      const have = await pool.query("SELECT 1 FROM comps WHERE project_id=$1 LIMIT 1", [p.id]);
+      if (have.rows.length) return res.status(409).json({ error: "This project is already in the comps" });
+    }
+    const who = req.user.name || req.user.username;
+    await pool.query("UPDATE projects SET comp_tag=$1, comp_tag_by=$2, comp_tag_at=$3 WHERE id=$4", [tagged, tagged ? who : "", tagged ? new Date() : null, p.id]);
+    let list = null;
+    if (canEdit && (p.comp_tag === true) !== tagged && isSupervisorOnOthers(req.user, p)) {
+      try { list = await recordSupervisorEdit(req.user, p.id, [tagged ? "Tagged as a comp" : "Comp tag removed"]); } catch (e) { console.error("journal log failed:", e.message); }
+    }
+    res.json({ ok: true, comp_tag: tagged, notes: list ? JSON.stringify(list) : undefined });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
+});
+
+// Tagged deals still waiting to become comps (people who can search comps).
+app.get("/api/comps/tagged", requireAuth, requireCompsAccess, async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT id, name, address, prospect, type, status, sf, price_per_sf, nnn, ti, transaction_value, lease_term, rent_escalations, deal_info, comp_tag_by, comp_tag_at
+         FROM projects p WHERE comp_tag=TRUE AND NOT EXISTS (SELECT 1 FROM comps c WHERE c.project_id=p.id) ORDER BY comp_tag_at DESC NULLS LAST, name ASC`);
+    res.json({ projects: r.rows });
+  } catch (e) { console.error(e); res.status(500).json({ error: "Server error" }); }
+});
+
 // Add a comp: any signed-in person.
 app.post("/api/comps", requireAuth, async (req, res) => {
   const v = cleanComp(req.body || {});
@@ -621,7 +679,7 @@ app.post("/api/comps", requireAuth, async (req, res) => {
     const pid = compText(req.body.project_id, 60);
     if (pid) {
       const p = (await pool.query("SELECT * FROM projects WHERE id=$1", [pid])).rows[0];
-      if (!p || !(await canReadProjectDb(req.user, p))) return res.status(404).json({ error: "Project not found" });
+      if (!p || !((await canReadProjectDb(req.user, p)) || (p.comp_tag === true && hasCompsAccess(req.user)))) return res.status(404).json({ error: "Project not found" });
       const dup = await pool.query("SELECT 1 FROM comps WHERE project_id=$1 AND kind=$2 LIMIT 1", [pid, c.kind]);
       if (dup.rows.length) return res.status(409).json({ error: "This project has already been added as a comp" });
       projectId = pid;
@@ -633,6 +691,7 @@ app.post("/api/comps", requireAuth, async (req, res) => {
       `INSERT INTO comps (id, ${COMP_COLS.join(",")}, project_id, added_by, added_by_name)
        VALUES ($1, ${COMP_COLS.map((_, i) => "$" + (i + 2)).join(",")}, $${COMP_COLS.length + 2}, $${COMP_COLS.length + 3}, $${COMP_COLS.length + 4})`,
       [id, ...vals, projectId, req.user.id, who]);
+    if (projectId) await pool.query("UPDATE projects SET comp_tag=FALSE WHERE id=$1", [projectId]);
     const n = (await pool.query("SELECT COUNT(*)::int AS n FROM comps WHERE added_by=$1", [req.user.id])).rows[0].n;
     // A designated person gets the saved row back; everyone else only an acknowledgement (they can't read the list).
     if (hasCompsAccess(req.user)) {
