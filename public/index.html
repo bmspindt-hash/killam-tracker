@@ -1363,7 +1363,7 @@ function renderProjectBoard(){
 
   const typeColor  = t=>t==="Lease"?"#1565c0":t==="Purchase"?"#2e7d32":t==="Sale"?"#b8924f":t==="Renewal"?"#00838f":t==="Construction"?"#6d4c41":"#888";
   const statusBadge= s=>{
-    const colors = {"Lease executed":"#00897b","Delivered":"#2e7d32","Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#2e7d32","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
+    const colors = {"Lease executed":"#00897b","Delivered":"#2e7d32","Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Post-closing work completed":"#558b2f","Completed":"#2e7d32","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
     const c = colors[s]||"#888";
     return s?`<span style="font-size:10px;font-weight:700;color:${c};background:${c}18;padding:3px 10px;border-radius:999px;">${s}</span>`:"";
   };
@@ -1382,7 +1382,7 @@ function renderProjectBoard(){
 
     // Idle glow: flags projects that haven't been opened recently. Skipped for
     // closed/dead projects since those are expected to sit untouched.
-    const idleDays      = isClosedProject(p) ? 0 : daysSince(p.last_opened_at);
+    const idleDays      = (isClosedProject(p) || p.status==="Closed") ? 0 : daysSince(p.last_opened_at);
     const isStaleRed    = idleDays >= 14;
     const isStaleYellow = !isStaleRed && idleDays >= 7;
     const glowColor     = isStaleRed ? "#c62828" : isStaleYellow ? "#f9a825" : null;
@@ -1423,7 +1423,7 @@ function renderProjectBoard(){
       ${p.prospect?`<div style="font-size:12px;color:var(--text2);margin-bottom:6px;"><i class="ti ti-user" style="margin-right:3px;"></i>${p.prospect}</div>`:""}
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;">
         <div style="display:flex;align-items:center;gap:6px;">
-          ${statusBadge(p.status)}
+          ${statusBadge(p.status)}${p.comp_tag?`<span title="Tagged to become a comp" style="font-size:10px;font-weight:700;color:#1565c0;background:#1565c018;padding:3px 9px;border-radius:999px;margin-left:4px;">Comp</span>`:""}
           ${supChipHtml(p)}
           ${glowColor?`<span style="font-size:10px;font-weight:700;color:${glowColor};background:${glowColor}18;padding:3px 9px;border-radius:999px;white-space:nowrap;"><i class="ti ti-clock-pause" style="margin-right:3px;"></i>${idleDays}d idle</span>`:""}
         </div>
@@ -1455,8 +1455,8 @@ function renderProjectBoard(){
     document.getElementById("closedProjectCount").textContent = closedProjects.length+" project"+(closedProjects.length!==1?"s":"");
     // Closed deals (a delivered lease counts as one) come first, then Completed and Dead underneath.
     const tiers = [
-      { id:"closed", label:"Closed", items: closedProjects.filter(p=>p.status==="Closed" || p.status==="Delivered") },
-      { id:"done",   label:"Completed / Dead", items: closedProjects.filter(p=>p.status!=="Closed" && p.status!=="Delivered") }
+      { id:"closed", label:"Closed", items: closedProjects.filter(p=>p.status==="Closed" || p.status==="Delivered" || p.status===POST_CLOSING_DONE) },
+      { id:"done",   label:"Completed / Dead", items: closedProjects.filter(p=>p.status!=="Closed" && p.status!=="Delivered" && p.status!==POST_CLOSING_DONE) }
     ];
     tiers.forEach(t=>{
       if(!t.items.length) return;
@@ -1589,7 +1589,7 @@ function openProjectDetail(projectId){
     p.status  && (canChangeStatusInline()
       ? `<select id="detailStatusSel" onchange="detailChangeStatus(this.value)" title="Change status" style="font-size:11px;font-weight:600;color:#fff;background:rgba(255,255,255,.15);padding:3px 8px;border:none;border-radius:999px;font-family:inherit;width:auto;cursor:pointer;">${statusOptionsFor(p).map(s=>`<option value="${escapeHtml(s)}" style="color:#111;" ${s===p.status?"selected":""}>${escapeHtml(s)}</option>`).join("")}</select>`
       : `<span style="font-size:11px;font-weight:600;color:#fff;background:rgba(255,255,255,.15);padding:3px 10px;border-radius:999px;">${escapeHtml(p.status)}</span>`),
-    compEligible(p) && `<button type="button" id="detailAddComp" onclick="compFromProject('${p.id}')" title="Turn this closed deal into a comp" style="font-size:11px;font-weight:700;color:#fff;background:rgba(255,255,255,.15);padding:3px 10px;border:1px solid rgba(255,255,255,.35);border-radius:999px;font-family:inherit;width:auto;cursor:pointer;text-transform:none;letter-spacing:0;"><i class="ti ti-chart-dots"></i> Add to comps</button>`,
+    compEligible(p) && compTagHtml(p),
     p.prospect&& `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-user"></i> ${p.prospect}</span>`,
     p.sf      && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-ruler"></i> ${p.sf} SF</span>`,
     p.price_per_sf && `<span style="font-size:11px;color:#cfd6dd;">$${p.price_per_sf}/SF</span>`,
@@ -1599,6 +1599,7 @@ function openProjectDetail(projectId){
     p.lease_term && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-calendar-time"></i> ${escapeHtml(p.lease_term)}</span>`,
     p.rent_escalations && `<span style="font-size:11px;color:#cfd6dd;"><i class="ti ti-trending-up"></i> ${escapeHtml(p.rent_escalations)}</span>`,
   ].filter(Boolean).join("");
+  if(compEligible(p)) compDetailSync(p.id);
 
   // Notes journal
   // Contacts in detail view
@@ -3311,7 +3312,8 @@ let supEditing = null;   // {kind:"note"|"task", id}
 // ── Sales statuses ─────────────────────────────────────────────
 // Sales and purchases move through their own steps; every other deal keeps the general list.
 const ADMIN_SHARED = ["Escrow","Lease executed"];
-const SALE_STATUSES  = ["Inquiry","LOI","RFP","PSA","Escrow","Closed","Dead"];
+const POST_CLOSING_DONE = "Post-closing work completed";   // a sale or purchase's last step after Closed
+const SALE_STATUSES  = ["Inquiry","LOI","RFP","PSA","Escrow","Closed",POST_CLOSING_DONE,"Dead"];
 const OTHER_STATUSES = ["Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other","Land Prep","Ground Up Build","Interior Finishout","Delivered"];
 const LEASE_STATUSES = ["Inquiry","LOI","Lease agreement","Lease executed","Delivered","Dead"];
 function statusListFor(type){ return ["Sale","Purchase"].includes(type) ? SALE_STATUSES : isLeaseType(type) ? LEASE_STATUSES : OTHER_STATUSES; }
@@ -3973,6 +3975,8 @@ function isLeaseType(t){ return t==="Lease" || t==="Renewal"; }
 const LOI_REACHED = ["LOI","Lease agreement","Lease executed","Delivered"];
 function isClosedProject(p){
   if(isLegalRole()) return false;            // the legal department's list is already limited to projects that still need them
+  if(p.status===POST_CLOSING_DONE) return true;
+  if(p.status==="Closed" && ["Sale","Purchase"].includes(p.type)) return false;   // a closed sale stays on the board until its post-closing work is completed
   if(["Closed","Completed","Dead"].includes(p.status)) return true;
   return p.status==="Delivered" && isLeaseType(p.type);       // a delivered lease is finished (for construction, Delivered is not)
 }
@@ -4335,13 +4339,43 @@ function showThisWeek(){
   render();
 }
 
+
+// The "Tag as a comp" box on a closed sale/purchase or an executed lease/renewal, plus the quick "Add to comps" button.
+function compTagHtml(p){
+  const pill = 'font-size:11px;font-weight:700;color:#fff;background:rgba(255,255,255,.15);padding:3px 10px;border:1px solid rgba(255,255,255,.35);border-radius:999px;font-family:inherit;width:auto;text-transform:none;letter-spacing:0;';
+  const canTag = !reviewing && state.me && ["owner","supervisor","agent"].includes(state.me.role);
+  return '<span id="detailCompWrap" style="display:inline-flex;gap:6px;align-items:center;">'
+    + (canTag ? '<label id="detailCompTag" title="Tag this deal so it is reviewed and added to the comps" style="'+pill+'display:inline-flex;gap:6px;align-items:center;cursor:pointer;margin:0;"><input type="checkbox" id="detailCompTagBox" style="width:auto;margin:0;" onchange="compTagToggle(\''+p.id+'\',this.checked)"'+(p.comp_tag?' checked':'')+'> Tag as a comp</label>' : (p.comp_tag ? '<span style="'+pill+'">Tagged as a comp</span>' : ''))
+    + '<button type="button" id="detailAddComp" onclick="compFromProject(\''+p.id+'\')" title="Add this deal to the comps now" style="'+pill+'cursor:pointer;"><i class="ti ti-chart-dots"></i> Add to comps</button></span>';
+}
+async function compTagToggle(id, on){
+  const p=(state.projects||[]).find(x=>x.id===id), box=document.getElementById("detailCompTagBox"); if(!p) return;
+  if(box) box.disabled = true;
+  try{
+    const r = await apiFetch("/api/projects/"+id+"/comp-tag","PATCH",{tagged:on});
+    if(r && r.error) throw new Error(r.error);
+    p.comp_tag = on; if(r && r.notes) p.notes = r.notes;
+    toast(on ? "Tagged as a comp. It will wait on the Comps page to be added." : "Comp tag removed","#2e7d32");
+  }catch(e){ if(box) box.checked = !on; toast(e.message||"Could not save","#c0392b"); }
+  finally { if(box) box.disabled = false; }
+}
+// Once a project is already in the comps, the box and button give way to a note.
+async function compDetailSync(id){
+  try{
+    const r = await apiFetch("/api/comps/from-projects");
+    if(currentProjectId!==id || !r || !(r.items||[]).some(x=>x.project_id===id)) return;
+    const w = document.getElementById("detailCompWrap");
+    if(w) w.innerHTML = '<span id="detailInComps" style="font-size:11px;font-weight:700;color:#fff;background:rgba(46,125,50,.55);padding:3px 10px;border-radius:999px;"><i class="ti ti-check"></i> In the comps</span>';
+  }catch(e){}
+}
+
 // ── Comps ─────────────────────────────────────────────────────
 // Everybody can add a comp. Only people the Owner designated (state.me.compsAccess) get the list, search and averages.
 const COMP_TYPES = ["Retail","Office","Industrial","Land","Multifamily","Medical","Hospitality","Other"];
 const COMP_LEASE = ["NNN","Absolute NNN","Modified gross","Full service / gross","Ground lease","Other"];
 const COMP_SRC = { ours:"Ours", verified:"Verified", heard:"Heard" };
 const COMP_KIND_LABEL = { lease:"Lease", sale:"Sale", intel:"Market intel" };
-let comps = [], compsMine = 0, compsErr = "", compFormOpen = false, compEditId = null, compDraft = null, compSaving = false;
+let compTagged = [], comps = [], compsMine = 0, compsErr = "", compFormOpen = false, compEditId = null, compDraft = null, compSaving = false;
 let compFilter = { q:"", kind:"", market:"", submarket:"", ptype:"", ltype:"", src:"", since:"" };
 const canSearchComps = () => !!(state.me && state.me.compsAccess);
 const compNum = v => (v===null||v===undefined||v==="") ? null : Number(v);
@@ -4369,8 +4403,9 @@ async function showComps(prefill){
 async function loadComps(){
   try {
     if(canSearchComps()){
-      const r = await apiFetch("/api/comps");
+      const [r, t] = await Promise.all([apiFetch("/api/comps"), apiFetch("/api/comps/tagged")]);
       if(r.error){ compsErr = r.error; comps = []; } else { comps = r.comps||[]; compsErr = ""; }
+      compTagged = (t && t.projects) || [];
     } else {
       const r = await apiFetch("/api/comps/mine"); compsMine = r.count||0;
     }
@@ -4435,6 +4470,7 @@ async function compSave(){
     const r = compEditId ? await apiFetch("/api/comps/"+compEditId,"PUT",d) : await apiFetch("/api/comps","POST",d);
     if(r.error){ msg.textContent = r.error; msg.style.display="block"; return; }
     toast(compEditId ? "Comp updated" : "Comp saved","#2e7d32");
+    if(d.project_id){ const lp=(state.projects||[]).find(x=>x.id===d.project_id); if(lp) lp.comp_tag=false; }
     const keep = { kind:d.kind, market:d.market, source_kind:d.source_kind };
     compEditId = null;
     if(canSearchComps()){ compFormOpen=false; compDraft=blankComp(); await loadComps(); }
@@ -4537,6 +4573,7 @@ function renderComps(){
   addBtn.style.display = (search && !compFormOpen) ? "" : "none";
   let h = compImportHtml();
   if(compFormOpen && compDraft) h += compFormHtml();
+  if(search && !compFormOpen) h += compTaggedHtml();
   if(!search){
     h += '<div style="background:var(--card);border-radius:8px;padding:16px 20px;font-size:13px;color:var(--text2);line-height:1.6;">'
       + '<b style="color:var(--ink);">Thank you for adding comps.</b> '+(compsMine?'You have added <b id="compMineCount">'+compsMine+'</b> so far. ':'')
@@ -4639,11 +4676,31 @@ function compImportHtml(){
   return h;
 }
 
+
+// ----- deals tagged to become comps (people who can search comps) -----
+function compTaggedHtml(){
+  if(!compTagged.length) return "";
+  const rows = compTagged.map(p=>'<div class="compTaggedRow" data-id="'+escapeHtml(p.id)+'" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--border);">'
+    + '<div style="flex:1;min-width:200px;"><div style="font-weight:600;font-size:13px;">'+escapeHtml(p.name||p.address||"(no name)")+'</div>'
+    + '<div style="font-size:11px;color:var(--text2);">'+escapeHtml([p.type,p.status,p.address].filter(Boolean).join(" · "))+(p.comp_tag_by?' · tagged by '+escapeHtml(p.comp_tag_by):'')+'</div></div>'
+    + '<button type="button" class="btn-gold compTagMake" onclick="compMakeFromTagged(\''+escapeHtml(p.id)+'\')">Create comp</button>'
+    + '<button type="button" class="btn-ghost compTagDrop" style="color:var(--ink);border-color:var(--border);" onclick="compUntag(\''+escapeHtml(p.id)+'\')">Not a comp</button></div>').join("");
+  return '<div id="compTaggedBox" style="background:var(--card);border-radius:8px;padding:14px 20px;margin-bottom:16px;border-left:4px solid #1565c0;">'
+    + '<p style="font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--purple-text);margin:0 0 4px;">Tagged to become comps <span style="font-weight:600;color:var(--muted);">('+compTagged.length+')</span></p>'+rows+'</div>';
+}
+function compMakeFromTagged(id){ const p=compTagged.find(x=>x.id===id); if(p) compFromProject(id,p); }
+async function compUntag(id){
+  const r = await apiFetch("/api/projects/"+id+"/comp-tag","PATCH",{tagged:false});
+  if(r && r.error){ toast(r.error,"#a32d2d"); return; }
+  const lp=(state.projects||[]).find(x=>x.id===id); if(lp) lp.comp_tag=false;
+  compTagged = compTagged.filter(x=>x.id!==id); toast("Removed from the list","#2e7d32"); renderComps();
+}
+
 // ----- turning a closed project into a comp -----
-const compEligible = p => p && ((["Sale","Purchase"].includes(p.type) && p.status==="Closed") || (isLeaseType(p.type) && ["Lease executed","Delivered"].includes(p.status)));
+const compEligible = p => p && ((["Sale","Purchase"].includes(p.type) && (p.status==="Closed" || p.status===POST_CLOSING_DONE)) || (isLeaseType(p.type) && ["Lease executed","Delivered"].includes(p.status)));
 function compTermMonths(t){ const s=String(t||"").toLowerCase(); let m=/(\d+(?:\.\d+)?)\s*(?:-)?\s*(year|yr|month|mo)/.exec(s); if(!m) return /^\d+$/.test(s.trim())?s.trim():""; return String(Math.round(Number(m[1])*(m[2].startsWith("y")?12:1))); }
-function compFromProject(id){
-  const p = (state.projects||[]).find(x=>x.id===id); if(!p) return;
+function compFromProject(id, given){
+  const p = given || (state.projects||[]).find(x=>x.id===id); if(!p) return;
   const di = dealInfoOf(p), lease = isLeaseType(p.type);
   const num = v => { const n=String(v||"").replace(/[$,\s]/g,""); return /^\d+(\.\d+)?$/.test(n)?n:""; };
   const d = blankComp(lease?"lease":"sale");
@@ -5367,7 +5424,7 @@ function renderDashboard(){
 
   // ── Project-based metrics ─────────────────────────────────────
   const activeProjects  = projects.filter(p=>!isClosedProject(p)).length;
-  const closedProjects  = projects.filter(p=>isClosedProject(p)).length;
+  const closedProjects  = projects.filter(p=>isClosedProject(p) || p.status==="Closed").length;
   const loiProjects     = projects.filter(p=>p.status==="LOI").length;
   const leaseProjects   = projects.filter(p=>p.status==="Lease agreement").length;
   const psaProjects     = projects.filter(p=>p.status==="PSA").length;
@@ -5398,8 +5455,8 @@ function renderDashboard(){
   });
 
   // ── Pipeline bar chart — now project-based ─────────────────────
-  const statuses = ["Inquiry","RFP","Escrow","Not started","Started","LOI","Lease agreement","PSA","Closed","Completed","Dead","Working on other","Lease executed","Delivered"];
-  const statusColors = ["#78909c","#00838f","#ef6c00","#9e9e9e","#4a90c4","#1565c0","#7b1fa2","#6a1b9a","#2e7d32","#43a047","#c62828","#e65100","#00897b","#66bb6a"];
+  const statuses = ["Inquiry","RFP","Escrow","Not started","Started","LOI","Lease agreement","PSA","Closed",POST_CLOSING_DONE,"Completed","Dead","Working on other","Lease executed","Delivered"];
+  const statusColors = ["#78909c","#00838f","#ef6c00","#9e9e9e","#4a90c4","#1565c0","#7b1fa2","#6a1b9a","#2e7d32","#558b2f","#43a047","#c62828","#e65100","#00897b","#66bb6a"];
   const counts = statuses.map(s=>projects.filter(p=>p.status===s).length);
   const allTasks = [...tasks, ...archive];
 
@@ -5529,7 +5586,7 @@ function renderDashboard(){
   const CLOSED_STATUSES_DASH = ["Closed","Completed","Dead"];
   const activeProjs = projects.filter(p=>!isClosedProject(p));
   const typeColor = t => t==="Lease"?"#1565c0":t==="Purchase"?"#2e7d32":t==="Sale"?"#b8924f":t==="Renewal"?"#00838f":t==="Construction"?"#6d4c41":"#888";
-  const statusColors2 = {"Lease executed":"#00897b","Delivered":"#2e7d32","Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Completed":"#43a047","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
+  const statusColors2 = {"Lease executed":"#00897b","Delivered":"#2e7d32","Inquiry":"#78909c","RFP":"#00838f","Escrow":"#ef6c00","Not started":"#888","Started":"#e65100","LOI":"#1565c0","Lease agreement":"#7b1fa2","PSA":"#6a1b9a","Closed":"#2e7d32","Post-closing work completed":"#558b2f","Completed":"#43a047","Dead":"#c62828","Working on other":"#e65100","Land Prep":"#5d4037","Ground Up Build":"#4e342e","Interior Finishout":"#6d4c41","Delivered":"#2e7d32"};
 
   if(!activeProjs.length){
     projDiv.innerHTML = '<p style="color:var(--muted);font-size:12px;">'+(dashType==="all"?"No active projects yet.":"No active "+DEAL_GROUPS[dashType].label.toLowerCase()+" right now.")+'</p>';
