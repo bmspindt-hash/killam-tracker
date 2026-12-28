@@ -230,6 +230,7 @@ async function initDB() {
       added_by TEXT, added_by_name TEXT DEFAULT '', created_at TIMESTAMP DEFAULT NOW(), updated_at TIMESTAMP DEFAULT NOW()
     );
     ALTER TABLE comps ADD COLUMN IF NOT EXISTS county_property_id TEXT DEFAULT '';
+    ALTER TABLE comps ADD COLUMN IF NOT EXISTS deal_type TEXT DEFAULT '';
     ALTER TABLE projects ADD COLUMN IF NOT EXISTS comp_tag BOOLEAN DEFAULT FALSE;
     ALTER TABLE projects ADD COLUMN IF NOT EXISTS comp_tag_by TEXT DEFAULT '';
     ALTER TABLE projects ADD COLUMN IF NOT EXISTS comp_tag_at TIMESTAMP;
@@ -564,6 +565,7 @@ app.put("/api/me/theme", requireAuth, async (req, res) => {
 const COMP_KINDS = ["lease", "sale", "intel"];
 const COMP_PROPERTY_TYPES = ["Retail", "Office", "Industrial", "Land", "Multifamily", "Medical", "Hospitality", "Other"];
 const COMP_LEASE_TYPES = ["NNN", "Absolute NNN", "Modified gross", "Full service / gross", "Ground lease", "Other"];
+const COMP_DEAL_TYPES = ["New lease", "Renewal"];   // lease comps: a first-time lease or a renewal
 const COMP_SOURCE_KINDS = ["ours", "verified", "heard"];
 const hasCompsAccess = (u) => u.role === "owner" || u.comps_access === true;
 const requireCompsAccess = (req, res, next) =>
@@ -586,6 +588,7 @@ function cleanComp(b) {
   for (const k of Object.keys(text)) c[k] = compText(b[k], text[k]);
   c.property_type = kind === "intel" ? compPick(b.property_type, COMP_PROPERTY_TYPES) : (compPick(b.property_type, COMP_PROPERTY_TYPES) || "Other");
   if (kind !== "sale") c.county_property_id = "";
+  { const t = compText(b.deal_type, 30).toLowerCase(); c.deal_type = kind !== "lease" ? "" : /renew/.test(t) ? "Renewal" : /new|first|original/.test(t) ? "New lease" : ""; }
   c.lease_type = kind === "lease" ? compPick(b.lease_type, COMP_LEASE_TYPES) : "";
   const sk = compText(b.source_kind, 12).toLowerCase();
   c.source_kind = COMP_SOURCE_KINDS.includes(sk) ? sk : "heard";
@@ -612,7 +615,7 @@ function cleanComp(b) {
 
 const COMP_COLS = ["kind", "market", "submarket", "property_name", "address", "property_type", "lease_type", "tenant", "buyer", "seller",
   "sf", "acres", "rent_psf", "nnn_psf", "ti_psf", "price", "price_psf", "cap_rate", "term_months", "escalations", "concessions",
-  "comp_date", "county_property_id", "source", "source_kind", "notes", "tags"];
+  "comp_date", "county_property_id", "deal_type", "source", "source_kind", "notes", "tags"];
 const compOut = (r) => ({
   id: r.id, kind: r.kind, market: r.market, submarket: r.submarket, property_name: r.property_name, address: r.address,
   property_type: r.property_type, lease_type: r.lease_type, tenant: r.tenant, buyer: r.buyer, seller: r.seller,
@@ -620,7 +623,7 @@ const compOut = (r) => ({
   rent_psf: r.rent_psf === null ? null : Number(r.rent_psf), nnn_psf: r.nnn_psf === null ? null : Number(r.nnn_psf), ti_psf: r.ti_psf === null ? null : Number(r.ti_psf),
   price: r.price === null ? null : Number(r.price), price_psf: r.price_psf === null ? null : Number(r.price_psf),
   cap_rate: r.cap_rate === null ? null : Number(r.cap_rate), term_months: r.term_months === null ? null : Number(r.term_months),
-  escalations: r.escalations, concessions: r.concessions, county_property_id: r.county_property_id || "",
+  escalations: r.escalations, concessions: r.concessions, county_property_id: r.county_property_id || "", deal_type: r.deal_type || "",
   comp_date: r.comp_date ? (r.comp_date instanceof Date ? r.comp_date.toISOString().slice(0, 10) : String(r.comp_date).slice(0, 10)) : "",
   source: r.source, source_kind: r.source_kind, notes: r.notes, tags: r.tags,
   project_id: r.project_id || "", added_by: r.added_by, added_by_name: r.added_by_name,
@@ -809,7 +812,7 @@ async function xlsxToGrid(buf) {
 // Column headings the importer recognises (letters and digits only, lower case) -> comp field.
 const COMP_HEADERS = {
   market: ["market"], submarket: ["area", "submarket", "areasubmarket"], property_name: ["propertyname", "property", "title", "name"],
-  address: ["address"], property_type: ["propertytype", "type"], lease_type: ["leasetype"], tenant: ["tenant"], buyer: ["buyer"], seller: ["seller"],
+  address: ["address"], property_type: ["propertytype", "type"], lease_type: ["leasetype"], deal_type: ["dealtype","neworrenewal","newrenewal","newandrenewal","newvsrenewal","newlease","leasekind","newrenew"], tenant: ["tenant"], buyer: ["buyer"], seller: ["seller"],
   county_property_id: ["countypropertyid", "countyid", "propertyid", "parcelid", "parcel", "accountnumber", "account"],
   sf: ["sizesf", "sf", "size", "squarefeet", "sqft"], acres: ["acres"],
   rent_psf: ["rentsfperyear", "rentpersfperyear", "rentpersf", "rentsf", "rentpsf", "rent"], nnn_psf: ["nnncamsfperyear", "nnncampersfperyear", "nnnsf", "nnnpsf", "nnn", "cam"],
