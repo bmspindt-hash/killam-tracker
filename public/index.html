@@ -4373,10 +4373,11 @@ async function compDetailSync(id){
 // Everybody can add a comp. Only people the Owner designated (state.me.compsAccess) get the list, search and averages.
 const COMP_TYPES = ["Retail","Office","Industrial","Land","Multifamily","Medical","Hospitality","Other"];
 const COMP_LEASE = ["NNN","Absolute NNN","Modified gross","Full service / gross","Ground lease","Other"];
+const COMP_DEAL = ["New lease","Renewal"];
 const COMP_SRC = { ours:"Ours", verified:"Verified", heard:"Heard" };
 const COMP_KIND_LABEL = { lease:"Lease", sale:"Sale", intel:"Market intel" };
 let compTagged = [], comps = [], compsMine = 0, compsErr = "", compFormOpen = false, compEditId = null, compDraft = null, compSaving = false;
-let compFilter = { q:"", kind:"", market:"", submarket:"", ptype:"", ltype:"", src:"", since:"" };
+let compFilter = { q:"", kind:"", market:"", submarket:"", ptype:"", ltype:"", dtype:"", src:"", since:"" };
 const canSearchComps = () => !!(state.me && state.me.compsAccess);
 const compNum = v => (v===null||v===undefined||v==="") ? null : Number(v);
 const compMoney = (n, d=2) => n==null ? "" : "$" + Number(n).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -4387,7 +4388,7 @@ function compToday(){ const d=new Date(); return d.getFullYear()+"-"+String(d.ge
 const compAvg = a => a.length ? a.reduce((x,y)=>x+y,0)/a.length : null;
 function compMedian(a){ if(!a.length) return null; const s=[...a].sort((x,y)=>x-y), m=s.length>>1; return s.length%2 ? s[m] : (s[m-1]+s[m])/2; }
 
-function blankComp(kind){ return { kind:kind||"lease", market:"", submarket:"", property_name:"", address:"", property_type:"Retail", lease_type:"NNN", tenant:"", buyer:"", seller:"", county_property_id:"",
+function blankComp(kind){ return { kind:kind||"lease", market:"", submarket:"", property_name:"", address:"", property_type:"Retail", lease_type:"NNN", deal_type:"New lease", tenant:"", buyer:"", seller:"", county_property_id:"",
   sf:"", acres:"", rent_psf:"", rentUnit:"year", nnn_psf:"", ti_psf:"", price:"", price_psf:"", cap_rate:"", term_months:"", escalations:"", concessions:"",
   comp_date:"", source:"", source_kind:"heard", notes:"", tags:"", project_id:"" }; }
 
@@ -4436,7 +4437,7 @@ function compFormHtml(){
   g += compFld(k==="intel"?"Title":"Property name","property_name",{req:k==="intel"}) + compFld("Address","address",{wide:k==="intel"});
   g += compFld("Property type","property_type",{select:COMP_TYPES});
   if(k==="lease"){
-    g += compFld("Lease type","lease_type",{select:COMP_LEASE}) + compFld("Tenant","tenant") + compFld("Size (SF)","sf",{inputmode:"decimal"});
+    g += compFld("New lease or renewal","deal_type",{select:[["","(not stated)"]].concat(COMP_DEAL.map(x=>[x,x]))}) + compFld("Lease type","lease_type",{select:COMP_LEASE}) + compFld("Tenant","tenant") + compFld("Size (SF)","sf",{inputmode:"decimal"});
     g += '<div><span style="display:block;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:4px;">Rent per SF *</span><div style="display:flex;gap:6px;"><input inputmode="decimal" value="'+escapeHtml(d.rent_psf)+'" oninput="compSet(\'rent_psf\',this.value)" style="flex:1;min-width:0;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;font-family:inherit;background:var(--card);color:var(--text);"><select onchange="compSet(\'rentUnit\',this.value)" style="width:auto;"><option value="year"'+(d.rentUnit==="year"?" selected":"")+'>per year</option><option value="month"'+(d.rentUnit==="month"?" selected":"")+'>per month</option></select></div></div>';
     g += compFld("NNN / CAM per SF per year","nnn_psf",{inputmode:"decimal"}) + compFld("TI allowance per SF","ti_psf",{inputmode:"decimal"}) + compFld("Term (months)","term_months",{inputmode:"numeric"});
     g += compFld("Escalations","escalations",{ph:"e.g. 3% a year"}) + compFld("Concessions","concessions",{ph:"free rent, TI…"});
@@ -4496,14 +4497,15 @@ function compFiltered(){
     if(f.submarket && c.submarket!==f.submarket) return false;
     if(f.ptype && c.property_type!==f.ptype) return false;
     if(f.ltype && c.lease_type!==f.ltype) return false;
+    if(f.dtype && c.deal_type!==f.dtype) return false;
     if(f.src && c.source_kind!==f.src) return false;
     if(since && (!c.comp_date || c.comp_date<since)) return false;
-    if(q){ const hay=[c.market,c.submarket,c.property_name,c.address,c.property_type,c.lease_type,c.tenant,c.buyer,c.seller,c.source,c.notes,c.tags,c.escalations,c.concessions,c.county_property_id,c.added_by_name,COMP_KIND_LABEL[c.kind]].join(" ").toLowerCase(); if(!q.split(/\s+/).every(w=>hay.includes(w))) return false; }
+    if(q){ const hay=[c.market,c.submarket,c.property_name,c.address,c.property_type,c.lease_type,c.deal_type,c.tenant,c.buyer,c.seller,c.source,c.notes,c.tags,c.escalations,c.concessions,c.county_property_id,c.added_by_name,COMP_KIND_LABEL[c.kind]].join(" ").toLowerCase(); if(!q.split(/\s+/).every(w=>hay.includes(w))) return false; }
     return true;
   });
 }
 function compSetFilter(k,v){ compFilter[k] = compFilter[k]===v ? "" : v; if(k==="market") compFilter.submarket=""; renderComps(); }
-function compClear(){ compFilter={ q:"", kind:"", market:"", submarket:"", ptype:"", ltype:"", src:"", since:"" }; renderComps(); }
+function compClear(){ compFilter={ q:"", kind:"", market:"", submarket:"", ptype:"", ltype:"", dtype:"", src:"", since:"" }; renderComps(); }
 function compChip(field, value, label){
   if(!value) return "";
   const on = compFilter[field]===value;
@@ -4558,7 +4560,7 @@ function compRowHtml(c){
   const td = 'style="padding:9px 8px;vertical-align:top;"';
   return '<tr class="compRow" data-id="'+escapeHtml(c.id)+'" style="border-top:1px solid var(--border);">'
     + '<td '+td+' nowrap>'+escapeHtml(compDateNice(c.comp_date)||"—")+'</td>'
-    + '<td '+td+'>'+compChip("kind",c.kind,COMP_KIND_LABEL[c.kind])+'<div>'+compChip("ptype",c.property_type)+compChip("ltype",c.lease_type)+'</div></td>'
+    + '<td '+td+'>'+compChip("kind",c.kind,COMP_KIND_LABEL[c.kind])+'<div>'+compChip("dtype",c.deal_type)+compChip("ptype",c.property_type)+compChip("ltype",c.lease_type)+'</div></td>'
     + '<td '+td+'>'+place+(parties?'<div style="font-size:11px;color:var(--text2);">'+escapeHtml(parties)+'</div>':'')+(c.county_property_id?'<div style="font-size:11px;color:var(--text2);">County ID: '+escapeHtml(c.county_property_id)+'</div>':'')+notes+(tags?'<div>'+tags+'</div>':'')+'</td>'
     + '<td '+td+'>'+compChip("market",c.market)+(c.submarket?'<div>'+compChip("submarket",c.submarket)+'</div>':'')+'</td>'
     + '<td '+td+'>'+(size?escapeHtml(size):"")+'</td><td '+td+'>'+nums+'</td>'
@@ -4596,6 +4598,7 @@ function renderComps(){
     + '<select id="compFsub" '+sel+' onchange="compFilter.submarket=this.value;renderComps()">'+opt(subs,compFilter.submarket,"All areas")+'</select>'
     + '<select id="compFptype" '+sel+' onchange="compFilter.ptype=this.value;renderComps()">'+opt(ptypes,compFilter.ptype,"All property types")+'</select>'
     + '<select id="compFltype" '+sel+' onchange="compFilter.ltype=this.value;renderComps()">'+opt(ltypes,compFilter.ltype,"All lease types")+'</select>'
+    + '<select id="compFdtype" '+sel+' onchange="compFilter.dtype=this.value;renderComps()"><option value="">New and renewal</option>'+COMP_DEAL.map(k=>'<option value="'+k+'"'+(compFilter.dtype===k?" selected":"")+'>'+k+'</option>').join("")+'</select>'
     + '<select id="compFsrc" '+sel+' onchange="compFilter.src=this.value;renderComps()"><option value="">Any source</option>'+Object.keys(COMP_SRC).map(k=>'<option value="'+k+'"'+(compFilter.src===k?" selected":"")+'>'+COMP_SRC[k]+'</option>').join("")+'</select>'
     + '<select id="compFsince" '+sel+' onchange="compFilter.since=this.value;renderComps()">'+[["","All dates"],["12","Last 12 months"],["24","Last 24 months"],["60","Last 5 years"]].map(a=>'<option value="'+a[0]+'"'+(compFilter.since===a[0]?" selected":"")+'>'+a[1]+'</option>').join("")+'</select>'
     + (active?'<button type="button" class="btn-ghost" style="color:var(--ink);border-color:var(--border);" onclick="compClear()">Clear filters</button>':'')
@@ -4706,7 +4709,7 @@ function compFromProject(id, given){
   const d = blankComp(lease?"lease":"sale");
   Object.assign(d, { project_id:id, source_kind:"ours", source:"Killam deal: "+(p.name||p.address||""), property_name:p.name||"", address:p.address||di.property||"",
     market: /mission|mcallen|edinburg|pharr/i.test((p.address||"")+" "+(di.property||"")) ? "Mission" : "Laredo", sf:num(p.sf), comp_date:compToday() });
-  if(lease){ Object.assign(d, { tenant:di.tenant||p.prospect||"", rent_psf:num(p.price_per_sf), nnn_psf:num(p.nnn), ti_psf:num(p.ti), term_months:compTermMonths(p.lease_term), escalations:p.rent_escalations||"" }); }
+  if(lease){ Object.assign(d, { deal_type: p.type==="Renewal" ? "Renewal" : "New lease", tenant:di.tenant||p.prospect||"", rent_psf:num(p.price_per_sf), nnn_psf:num(p.nnn), ti_psf:num(p.ti), term_months:compTermMonths(p.lease_term), escalations:p.rent_escalations||"" }); }
   else { Object.assign(d, { buyer:di.buyer||"", seller:di.seller||"", price:num(p.transaction_value), price_psf:num(p.price_per_sf) }); }
   showComps(d);
 }
